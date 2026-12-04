@@ -48,6 +48,7 @@ export interface VRConsoleActions {
   jumpNoon: () => void;
   jumpSunset: () => void;
   cycleCity: (delta: number) => void;
+  resetView: () => void;
   exitVR: () => void;
 }
 
@@ -318,19 +319,14 @@ export class VRSpatialConsole {
     const padX = 24;
     const gap = 12;
 
-    // Row 1: 3 VR Modes + Exit VR
+    // Row 1: 3 VR Modes + Reset View + Exit VR
     const r1Y = 148;
     const r1H = 56;
-    const modeW = 258;
-    const exitW = W - padX * 2 - modeW * 3 - gap * 3;
-    this.buttons.push(
+    const r1Buttons: Array<Omit<ButtonRect, 'x' | 'y' | 'w' | 'h'> & { weight: number }> = [
       {
         id: 'mode-orrery',
-        label: 'Orbit Orrery (Room Scale)',
-        x: padX,
-        y: r1Y,
-        w: modeW,
-        h: r1H,
+        label: 'Orbit Orrery',
+        weight: 1.45,
         active: snap.vrMode === 'orrery',
         accent: '#38bdf8',
         onClick: () => this.actions.setVRMode('orrery'),
@@ -338,37 +334,37 @@ export class VRSpatialConsole {
       {
         id: 'mode-earth',
         label: 'Giant Earth (1.35m)',
-        x: padX + (modeW + gap),
-        y: r1Y,
-        w: modeW,
-        h: r1H,
+        weight: 1.65,
         active: snap.vrMode === 'giant-earth',
         accent: '#34d399',
         onClick: () => this.actions.setVRMode('giant-earth'),
       },
       {
         id: 'mode-sky',
-        label: '360° Local Sky Dome',
-        x: padX + (modeW + gap) * 2,
-        y: r1Y,
-        w: modeW,
-        h: r1H,
+        label: '360° Sky Dome',
+        weight: 1.5,
         active: snap.vrMode === 'sky-dome',
         accent: '#fbbf24',
         onClick: () => this.actions.setVRMode('sky-dome'),
       },
       {
+        id: 'reset-view',
+        label: '↺ Reset View',
+        weight: 1.15,
+        active: false,
+        accent: '#7dd3fc',
+        onClick: () => this.actions.resetView(),
+      },
+      {
         id: 'exit-vr',
         label: 'Exit VR',
-        x: padX + (modeW + gap) * 3,
-        y: r1Y,
-        w: exitW,
-        h: r1H,
+        weight: 0.9,
         active: false,
         accent: '#fb7185',
         onClick: () => this.actions.exitVR(),
       },
-    );
+    ];
+    this.layoutRow(r1Buttons, padX, r1Y, W - padX * 2, r1H, gap);
 
     // Row 2: Playback & Solstices/Equinoxes
     const r2Y = 220;
@@ -560,10 +556,10 @@ export class VRSpatialConsole {
 
     // Helpful VR interaction hint footer
     ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 17px Inter, system-ui, sans-serif';
+    ctx.font = '500 16px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
-      'Point controller laser at Earth to pick any location  ·  Left Stick: Move  ·  Right Stick: Snap-Turn & Scale',
+      '1-Hand Trigger/Grip: Pan & Rotate  ·  2-Hand Grab: Scale  ·  A/X: Console  ·  B/Y: Reset  ·  Sticks: Move & Turn',
       W / 2,
       596,
     );

@@ -271,6 +271,24 @@ function createVRLatRing(latDeg: number, rSphere: number, color: number, opacity
   return line;
 }
 
+interface XRControllerSlot {
+  index: number;
+  controller: THREE.XRTargetRaySpace;
+  laser: THREE.Line;
+  laserMat: THREE.LineBasicMaterial;
+  inputSource: XRInputSource | null;
+  draggingConsole: boolean;
+  pendingEarthPick: boolean;
+  pendingEarthPoint: THREE.Vector3;
+  pendingStartPos: THREE.Vector3;
+  pendingStartQuat: THREE.Quaternion;
+  grabbingByGrip: boolean;
+  grabbingByTrigger: boolean;
+  prevWorldPos: THREE.Vector3;
+  prevWorldQuat: THREE.Quaternion;
+  prevLocalPos: THREE.Vector3;
+}
+
 /**
  * Full WebXR ('immersive-vr') + Desktop VR Preview Observatory.
  * Lets users stand inside a room-scale Solar System Orrery, inspect a 1.35m floating Earth,
@@ -335,13 +353,20 @@ export class VRObservatoryController {
   private starRotMat4 = new THREE.Matrix4();
   private starRotMat3 = new THREE.Matrix3();
 
-  // WebXR controllers + laser pointers
-  private controllers: THREE.XRTargetRaySpace[] = [];
-  private laserLines: THREE.Line[] = [];
+  // WebXR controllers + laser pointers + 1-hand / 2-hand spatial grab state
+  private controllerSlots: XRControllerSlot[] = [];
   private activeControllerIndex = 0;
+  private consoleVisible = true;
+  private prevFaceButtons: Record<string, { primary: boolean; secondary: boolean }> = {};
   private hitDot: THREE.Mesh;
   private raycaster = new THREE.Raycaster();
   private tempMatrix = new THREE.Matrix4();
+  private tempVecA = new THREE.Vector3();
+  private tempVecB = new THREE.Vector3();
+  private tempVecC = new THREE.Vector3();
+  private tempVecD = new THREE.Vector3();
+  private tempQuatA = new THREE.Quaternion();
+  private tempQuatB = new THREE.Quaternion();
   private snapTurnCooldown = 0;
 
   // Desktop preview pointer state
@@ -430,6 +455,7 @@ export class VRObservatoryController {
         }
       },
       cycleCity: (delta) => this.cyclePresetCity(delta),
+      resetView: () => this.resetView(),
       exitVR: () => this.exit(),
     });
     this.consoleUI.group.position.set(0, 0.86, -0.94);
@@ -673,21 +699,61 @@ export class VRObservatoryController {
         new THREE.Vector3(0, 0, 0),
         new THREE.Vector3(0, 0, -5),
       ]);
-      const lineMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 });
-      const laser = new THREE.Line(lineGeom, lineMat);
+      const laserMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 });
+      const laser = new THREE.Line(lineGeom, laserMat);
       controller.add(laser);
+
+      const slot: XRControllerSlot = {
+        index: i,
+        controller,
+        laser,
+        laserMat,
+        inputSource: null,
+        draggingConsole: false,
+        pendingEarthPick: false,
+        pendingEarthPoint: new THREE.Vector3(),
+        pendingStartPos: new THREE.Vector3(),
+        pendingStartQuat: new THREE.Quaternion(),
+        grabbingByGrip: false,
+        grabbingByTrigger: false,
+        prevWorldPos: new THREE.Vector3(),
+        prevWorldQuat: new THREE.Quaternion(),
+        prevLocalPos: new THREE.Vector3(),
+      };
+
+      controller.addEventListener('connected', (event) => {
+        slot.inputSource = (event as unknown as { data?: XRInputSource }).data ?? null;
+      });
+      controller.addEventListener('disconnected', () => {
+        slot.inputSource = null;
+        if (slot.draggingConsole) {
+          this.consoleUI.handleSelectEnd();
+        }
+        slot.draggingConsole = false;
+        slot.pendingEarthPick = false;
+        slot.grabbingByGrip = false;
+        slot.grabbingByTrigger = false;
+        this.snapshotAllGrabbers();
+      });
 
       controller.addEventListener('selectstart', () => {
         this.activeControllerIndex = i;
-        this.handleControllerSelectStart(controller);
+        this.handleControllerSelectStart(slot);
       });
       controller.addEventListener('selectend', () => {
-        this.consoleUI.handleSelectEnd();
+        this.handleControllerSelectEnd(slot);
+      });
+
+      controller.addEventListener('squeezestart', () => {
+        this.activeControllerIndex = i;
+        this.handleControllerSqueezeStart(slot);
+      });
+      controller.addEventListener('squeezeend', () => {
+        this.handleControllerSqueezeEnd(slot);
       });
 
       this.viewerRig.add(controller);
-      this.controllers.push(controller);
-      this.laserLines.push(laser);
+      this.controllerSlots.push(slot);
 
       const grip = this.renderer.xr.getControllerGrip(i);
       grip.add(modelFactory.createControllerModel(grip));
@@ -972,27 +1038,25 @@ export class VRObservatoryController {
 
   public setVRMode(mode: VREnvironmentMode) {
     this.vrMode = mode;
+    this.resetView();
+  }
+
+  public resetView() {
+    this.orreryUserScale = 1.0;
     this.viewerRig.position.set(0, 0, 0);
     // In 360° Sky Dome, face South in Northern Hemisphere or North in Southern Hemisphere so Sun arcs right ahead!
-    if (mode === 'sky-dome') {
+    if (this.vrMode === 'sky-dome') {
       this.viewerRig.rotation.y = this.sim.latitude >= 0 ? Math.PI : 0;
-    } else if (mode === 'giant-earth') {
-      // Face across the terminator (70° angled to the Sun-Earth line) so BOTH sunlit continents & glowing city lights shine!
-      const orb = computeOrbitalState(this.sim.dayOfYear, this.sim.utcHours, this.sim.obliquityDeg);
-      const sunAngle = Math.atan2(orb.sunDirectionWorld.x, orb.sunDirectionWorld.z);
-      this.viewerRig.rotation.y = 0;
-      // Rotate viewer around Giant Earth center (0, 1.82, -2.25) cleanly via orrery positioning in applyVRModeLayout
-      void sunAngle;
     } else {
       this.viewerRig.rotation.y = 0;
     }
     this.applyVRModeLayout();
 
     if (this.desktopControls) {
-      if (mode === 'sky-dome') {
+      if (this.vrMode === 'sky-dome') {
         this.camera.position.set(0, 1.65, 0.2);
         this.desktopControls.target.set(0, 1.55, -3.5);
-      } else if (mode === 'giant-earth') {
+      } else if (this.vrMode === 'giant-earth') {
         this.camera.position.set(0, 1.58, 0.18);
         this.desktopControls.target.set(0, 1.48, -2.15);
       } else {
@@ -1010,8 +1074,10 @@ export class VRObservatoryController {
 
     if (this.vrMode === 'orrery') {
       this.orreryOrbitLinesGroup.visible = true;
-      // Positioned cleanly beyond & slightly above the waist-level console so Earth never collides with console buttons!
+      // Positioned cleanly beyond & slightly above the waist-level console; rotated -90° around Y so
+      // June Solstice sits LEFT, Dec Solstice sits RIGHT, and Earth's 23.4° tilt shows zero foreshortening!
       this.orreryRoot.position.set(0, 1.72, -3.35);
+      this.orreryRoot.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
       this.orreryRoot.scale.setScalar(this.orreryUserScale);
       this.sunMesh.scale.setScalar(0.24);
       this.coronaSprite.scale.set(1.4, 1.4, 1);
@@ -1019,9 +1085,13 @@ export class VRObservatoryController {
       this.coronaSprite.position.set(0, 0, 0);
       this.earthBodyGroup.scale.setScalar(0.18);
     } else if (this.vrMode === 'giant-earth') {
-      // Massive 1.24m holographic Earth floating cleanly ABOVE the 3D cockpit console!
+      // Massive 1.24m holographic Earth floating cleanly ABOVE the 3D cockpit console,
+      // angled initially across the twilight terminator so both sunlit continents & night city lights shine!
+      const orb = computeOrbitalState(this.sim.dayOfYear, this.sim.utcHours, this.sim.obliquityDeg);
+      const sunAngle = Math.atan2(-orb.sunDirectionWorld.z, orb.sunDirectionWorld.x);
       this.orreryOrbitLinesGroup.visible = false;
       this.orreryRoot.position.set(0, 1.92, -2.28);
+      this.orreryRoot.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -sunAngle + 0.35);
       this.orreryRoot.scale.setScalar(this.orreryUserScale);
       this.earthBodyGroup.scale.setScalar(0.62);
       this.sunMesh.scale.setScalar(0.95);
@@ -1064,22 +1134,232 @@ export class VRObservatoryController {
     this.raycaster.ray.direction.set(0, 0, -1).applyMatrix4(this.tempMatrix);
   }
 
-  private handleControllerSelectStart(controller: THREE.XRTargetRaySpace) {
-    this.setRayFromController(controller);
+  private isSlotGrabbing(slot: XRControllerSlot): boolean {
+    return slot.grabbingByGrip || slot.grabbingByTrigger;
+  }
 
-    // 1) Check spatial VR console first
-    const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
-    if (uiHits.length > 0 && uiHits[0].uv) {
-      this.consoleUI.handleSelectStart(uiHits[0].uv);
-      return;
+  private snapshotSlotPose(slot: XRControllerSlot) {
+    slot.controller.updateMatrixWorld(true);
+    slot.controller.getWorldPosition(slot.prevWorldPos);
+    slot.controller.getWorldQuaternion(slot.prevWorldQuat);
+    slot.prevLocalPos.copy(slot.controller.position);
+  }
+
+  private snapshotAllGrabbers() {
+    for (const s of this.controllerSlots) {
+      if (this.isSlotGrabbing(s)) {
+        this.snapshotSlotPose(s);
+      }
+    }
+  }
+
+  private triggerHaptic(source: XRInputSource | null, intensity = 0.3, durationMs = 22) {
+    try {
+      const gp = source?.gamepad as
+        | (Gamepad & { hapticActuators?: Array<{ pulse?: (value: number, duration: number) => Promise<boolean> | void }> })
+        | undefined;
+      gp?.hapticActuators?.[0]?.pulse?.(intensity, durationMs);
+    } catch {
+      // Haptics are optional across WebXR runtimes
+    }
+  }
+
+  private handleControllerSqueezeStart(slot: XRControllerSlot) {
+    slot.pendingEarthPick = false;
+    slot.grabbingByGrip = true;
+    this.snapshotAllGrabbers();
+    this.triggerHaptic(slot.inputSource, 0.28, 22);
+  }
+
+  private handleControllerSqueezeEnd(slot: XRControllerSlot) {
+    slot.grabbingByGrip = false;
+    this.snapshotAllGrabbers();
+  }
+
+  private handleControllerSelectStart(slot: XRControllerSlot) {
+    this.setRayFromController(slot.controller);
+
+    // 1) Check spatial VR console first (when visible)
+    if (this.consoleVisible) {
+      const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
+      if (uiHits.length > 0 && uiHits[0].uv) {
+        if (this.consoleUI.handleSelectStart(uiHits[0].uv)) {
+          slot.draggingConsole = true;
+          this.triggerHaptic(slot.inputSource, 0.25, 18);
+          return;
+        }
+      }
     }
 
-    // 2) Check 3D Earth globe for direct laser location picking!
+    // 2) Pointing at Earth: quick click pins location; hold & drag transitions seamlessly into 1-hand grab!
     if (this.vrMode !== 'sky-dome') {
       const earthHits = this.raycaster.intersectObject(this.earthMesh, false);
       if (earthHits.length > 0) {
-        this.pickLocationFromEarthHit(earthHits[0].point);
+        slot.pendingEarthPick = true;
+        slot.pendingEarthPoint.copy(earthHits[0].point);
+        this.snapshotSlotPose(slot);
+        slot.pendingStartPos.copy(slot.prevWorldPos);
+        slot.pendingStartQuat.copy(slot.prevWorldQuat);
+        return;
       }
+    }
+
+    // 3) Trigger pulled in open space: immediately grab to pan & rotate (or drag sky horizon in Sky Dome)!
+    slot.grabbingByTrigger = true;
+    this.snapshotAllGrabbers();
+    this.triggerHaptic(slot.inputSource, 0.28, 22);
+  }
+
+  private handleControllerSelectEnd(slot: XRControllerSlot) {
+    if (slot.draggingConsole) {
+      slot.draggingConsole = false;
+      this.consoleUI.handleSelectEnd();
+    }
+
+    if (slot.pendingEarthPick) {
+      slot.pendingEarthPick = false;
+      this.pickLocationFromEarthHit(slot.pendingEarthPoint);
+      this.triggerHaptic(slot.inputSource, 0.35, 24);
+    }
+
+    if (slot.grabbingByTrigger) {
+      slot.grabbingByTrigger = false;
+      this.snapshotAllGrabbers();
+    }
+  }
+
+  private clampOrreryPosition() {
+    // Keep Orrery / Giant Earth comfortably within reach of the observatory deck
+    const rx = this.viewerRig.position.x;
+    const rz = this.viewerRig.position.z;
+    this.orreryRoot.position.x = THREE.MathUtils.clamp(this.orreryRoot.position.x, rx - 10, rx + 10);
+    this.orreryRoot.position.y = THREE.MathUtils.clamp(this.orreryRoot.position.y, -0.6, 7.5);
+    this.orreryRoot.position.z = THREE.MathUtils.clamp(this.orreryRoot.position.z, rz - 10, rz + 10);
+  }
+
+  private updateXRGrabbing() {
+    // 1) Promote pending Earth click into a smooth 1-hand grab if user moves/twists hand while holding trigger
+    for (const slot of this.controllerSlots) {
+      if (!slot.pendingEarthPick) continue;
+      slot.controller.updateMatrixWorld(true);
+      slot.controller.getWorldPosition(this.tempVecA);
+      slot.controller.getWorldQuaternion(this.tempQuatA);
+      const movedM = this.tempVecA.distanceTo(slot.pendingStartPos);
+      const turnedRad = this.tempQuatA.angleTo(slot.pendingStartQuat);
+      if (movedM > 0.032 || turnedRad > 11 * DEG2RAD) {
+        slot.pendingEarthPick = false;
+        slot.grabbingByTrigger = true;
+        this.snapshotAllGrabbers();
+        this.triggerHaptic(slot.inputSource, 0.28, 22);
+      }
+    }
+
+    const grabbers = this.controllerSlots.filter((s) => this.isSlotGrabbing(s));
+
+    // Update tactile laser color feedback per controller
+    for (const slot of this.controllerSlots) {
+      if (this.isSlotGrabbing(slot)) {
+        slot.laserMat.color.setHex(grabbers.length >= 2 ? 0x34d399 : 0xfbbf24);
+        slot.laserMat.opacity = 0.95;
+      } else {
+        slot.laserMat.color.setHex(0x38bdf8);
+        slot.laserMat.opacity = 0.85;
+      }
+    }
+
+    if (grabbers.length === 0) return;
+
+    // In 360° Local Sky Dome mode, 1-hand drag smoothly yaws the horizon (keeping level to prevent motion sickness)
+    if (this.vrMode === 'sky-dome') {
+      const s = grabbers[0];
+      const currLocal = s.controller.position;
+      const headCam = this.renderer.xr.isPresenting ? this.renderer.xr.getCamera() : this.camera;
+      headCam.getWorldPosition(this.tempVecC);
+      this.viewerRig.worldToLocal(this.tempVecC);
+      const dx0 = s.prevLocalPos.x - this.tempVecC.x;
+      const dz0 = s.prevLocalPos.z - this.tempVecC.z;
+      const dx1 = currLocal.x - this.tempVecC.x;
+      const dz1 = currLocal.z - this.tempVecC.z;
+      if (Math.hypot(dx0, dz0) > 0.08 && Math.hypot(dx1, dz1) > 0.08) {
+        const a0 = Math.atan2(dx0, dz0);
+        const a1 = Math.atan2(dx1, dz1);
+        const da = Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0));
+        this.viewerRig.rotation.y -= da * 1.45;
+      }
+      for (const g of grabbers) this.snapshotSlotPose(g);
+      return;
+    }
+
+    // Distance-adaptive pan gain so pulling a 3m-away Orrery closer feels effortless, while close-up grabs feel 1:1
+    const headCam = this.renderer.xr.isPresenting ? this.renderer.xr.getCamera() : this.camera;
+    headCam.getWorldPosition(this.tempVecD);
+    const distToObj = this.tempVecD.distanceTo(this.orreryRoot.position);
+    const panGain = THREE.MathUtils.clamp(0.85 + distToObj * 0.48, 1.0, 2.8);
+
+    if (grabbers.length === 1) {
+      // 1-HAND GRAB: Move hand to pan/pull in 3D + twist/tilt wrist to rotate Orrery / Giant Earth around its center!
+      const s = grabbers[0];
+      s.controller.updateMatrixWorld(true);
+      s.controller.getWorldPosition(this.tempVecA);
+      s.controller.getWorldQuaternion(this.tempQuatA);
+
+      this.tempVecB.subVectors(this.tempVecA, s.prevWorldPos);
+      this.orreryRoot.position.addScaledVector(this.tempVecB, panGain);
+      this.clampOrreryPosition();
+
+      // World-space delta wrist rotation applied cleanly around orreryRoot's own center
+      this.tempQuatB.copy(s.prevWorldQuat).invert();
+      this.tempQuatB.premultiply(this.tempQuatA);
+      this.orreryRoot.quaternion.premultiply(this.tempQuatB).normalize();
+
+      s.prevWorldPos.copy(this.tempVecA);
+      s.prevWorldQuat.copy(this.tempQuatA);
+      s.prevLocalPos.copy(s.controller.position);
+    } else {
+      // 2-HAND GRAB: Spread/pinch hands to scale, move midpoint to pan, steer both hands to rotate in 3D!
+      const a = grabbers[0];
+      const b = grabbers[1];
+      a.controller.updateMatrixWorld(true);
+      b.controller.updateMatrixWorld(true);
+      a.controller.getWorldPosition(this.tempVecA);
+      b.controller.getWorldPosition(this.tempVecB);
+
+      // Midpoint pan
+      const prevMidX = (a.prevWorldPos.x + b.prevWorldPos.x) * 0.5;
+      const prevMidY = (a.prevWorldPos.y + b.prevWorldPos.y) * 0.5;
+      const prevMidZ = (a.prevWorldPos.z + b.prevWorldPos.z) * 0.5;
+      const currMidX = (this.tempVecA.x + this.tempVecB.x) * 0.5;
+      const currMidY = (this.tempVecA.y + this.tempVecB.y) * 0.5;
+      const currMidZ = (this.tempVecA.z + this.tempVecB.z) * 0.5;
+
+      this.orreryRoot.position.x += (currMidX - prevMidX) * panGain;
+      this.orreryRoot.position.y += (currMidY - prevMidY) * panGain;
+      this.orreryRoot.position.z += (currMidZ - prevMidZ) * panGain;
+      this.clampOrreryPosition();
+
+      // Pinch / spread scale
+      const sep0 = a.prevWorldPos.distanceTo(b.prevWorldPos);
+      const sep1 = this.tempVecA.distanceTo(this.tempVecB);
+      if (sep0 > 0.045 && sep1 > 0.045) {
+        const ratio = THREE.MathUtils.clamp(sep1 / sep0, 0.85, 1.18);
+        this.orreryUserScale = THREE.MathUtils.clamp(this.orreryUserScale * ratio, 0.35, 3.6);
+        this.orreryRoot.scale.setScalar(this.orreryUserScale);
+
+        // 2-hand 3D steering rotation
+        this.tempVecC.subVectors(b.prevWorldPos, a.prevWorldPos).normalize();
+        this.tempVecD.subVectors(this.tempVecB, this.tempVecA).normalize();
+        if (this.tempVecC.dot(this.tempVecD) > -0.98) {
+          this.tempQuatA.setFromUnitVectors(this.tempVecC, this.tempVecD);
+          this.orreryRoot.quaternion.premultiply(this.tempQuatA).normalize();
+        }
+      }
+
+      a.prevWorldPos.copy(this.tempVecA);
+      b.prevWorldPos.copy(this.tempVecB);
+      a.controller.getWorldQuaternion(a.prevWorldQuat);
+      b.controller.getWorldQuaternion(b.prevWorldQuat);
+      a.prevLocalPos.copy(a.controller.position);
+      b.prevLocalPos.copy(b.controller.position);
     }
   }
 
@@ -1087,11 +1367,16 @@ export class VRObservatoryController {
     const session = this.renderer.xr.getSession();
     if (!session) return;
 
-    // 1) Laser hover feedback on spatial console & Earth
-    const activeCtrl = this.controllers[this.activeControllerIndex];
-    if (activeCtrl) {
-      this.setRayFromController(activeCtrl);
-      const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
+    // 1) Process 1-hand & 2-hand grab-to-pan / rotate / scale first
+    this.updateXRGrabbing();
+    const anyGrabbing = this.controllerSlots.some((s) => this.isSlotGrabbing(s));
+
+    // 2) Laser hover feedback on spatial console & Earth (paused while actively grabbing world)
+    const activeSlot =
+      this.controllerSlots.find((s) => s.draggingConsole) ?? this.controllerSlots[this.activeControllerIndex];
+    if (activeSlot && !anyGrabbing) {
+      this.setRayFromController(activeSlot.controller);
+      const uiHits = this.consoleVisible ? this.raycaster.intersectObject(this.consoleUI.hitMesh, false) : [];
       if (uiHits.length > 0 && uiHits[0].uv) {
         this.consoleUI.handleHover(uiHits[0].uv);
         this.hitDot.position.copy(uiHits[0].point);
@@ -1110,13 +1395,38 @@ export class VRObservatoryController {
           this.hitDot.visible = false;
         }
       }
+    } else {
+      this.hitDot.visible = false;
     }
 
-    // 2) Thumbstick locomotion & snap-turn
+    // 3) Thumbsticks (move, snap-turn, scale) + Quest A/X (toggle console) & B/Y (reset view)
     this.snapTurnCooldown = Math.max(0, this.snapTurnCooldown - dt);
     for (const source of session.inputSources) {
       const gp = source.gamepad;
-      if (!gp || gp.axes.length < 4) continue;
+      if (!gp) continue;
+
+      // Face buttons: xr-standard buttons[4] = A/X (toggle 3D console), buttons[5] = B/Y (reset view)
+      const handKey = source.handedness || 'none';
+      const prev = this.prevFaceButtons[handKey] ?? { primary: false, secondary: false };
+      const primaryDown = Boolean(gp.buttons[4]?.pressed);
+      const secondaryDown = Boolean(gp.buttons[5]?.pressed);
+
+      if (primaryDown && !prev.primary) {
+        this.consoleVisible = !this.consoleVisible;
+        this.consoleUI.group.visible = this.consoleVisible;
+        if (!this.consoleVisible) {
+          this.consoleUI.handleSelectEnd();
+          for (const s of this.controllerSlots) s.draggingConsole = false;
+        }
+        this.triggerHaptic(source, 0.3, 25);
+      }
+      if (secondaryDown && !prev.secondary) {
+        this.resetView();
+        this.triggerHaptic(source, 0.4, 35);
+      }
+      this.prevFaceButtons[handKey] = { primary: primaryDown, secondary: secondaryDown };
+
+      if (gp.axes.length < 4) continue;
       const axX = gp.axes[2] ?? 0;
       const axY = gp.axes[3] ?? 0;
 
@@ -1139,7 +1449,7 @@ export class VRObservatoryController {
         }
         // Smooth room-scale size zoom on right stick vertical (in Space modes)
         if (Math.abs(axY) > 0.18 && this.vrMode !== 'sky-dome') {
-          this.orreryUserScale = Math.max(0.55, Math.min(2.0, this.orreryUserScale - axY * dt * 0.85));
+          this.orreryUserScale = THREE.MathUtils.clamp(this.orreryUserScale - axY * dt * 1.05, 0.35, 3.6);
           this.orreryRoot.scale.setScalar(this.orreryUserScale);
         }
       }
@@ -1213,11 +1523,8 @@ export class VRObservatoryController {
       orbital.sunDirectionWorld.z,
     ).normalize();
 
-    // Update Earth position & orientation
+    // Update Earth & Sun positions inside orreryRoot while preserving user 3D grab orientation!
     if (this.vrMode === 'orrery') {
-      // Rotate orrery -90° around Y so June Solstice sits LEFT, Dec Solstice sits RIGHT,
-      // and Earth's 23.4° Polaris axis leans unmistakably 23.4° right with zero foreshortening!
-      this.orreryRoot.rotation.y = -Math.PI / 2;
       this.earthCarrier.position.set(
         orbital.earthPositionAU.x * ORRERY_ORBIT_R,
         0,
@@ -1226,10 +1533,6 @@ export class VRObservatoryController {
       this.sunMesh.position.set(0, 0, 0);
       this.coronaSprite.position.set(0, 0, 0);
     } else if (this.vrMode === 'giant-earth') {
-      // Angle the Giant Earth presentation cleanly so sunlight arrives from the right-front (+X/+Z),
-      // showcasing BOTH sunlit continents AND glowing night city lights across the twilight terminator!
-      const sunAngle = Math.atan2(-sunDir.z, sunDir.x);
-      this.orreryRoot.rotation.y = -sunAngle + 0.35;
       this.earthCarrier.position.set(0, 0, 0);
       this.sunMesh.position.copy(sunDir).multiplyScalar(19);
       this.coronaSprite.position.copy(this.sunMesh.position);
@@ -1238,8 +1541,11 @@ export class VRObservatoryController {
     this.earthTiltGroup.rotation.x = -orbital.obliquityDeg * DEG2RAD;
     this.earthSpinGroup.rotation.y = orbital.earthSpinRotationRad;
 
-    // Transform parallel Sun direction through orreryRoot world rotation so Giant Earth shader matches its sunbeams!
-    const worldSunDir = sunDir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), this.orreryRoot.rotation.y);
+    // Transform parallel Sun direction through orreryRoot's full 3D world quaternion so daylight,
+    // twilight, cloud shadows, & city lights stay 100% locked even when rotated/tilted freely in VR!
+    this.orreryRoot.updateMatrixWorld(false);
+    this.orreryRoot.getWorldQuaternion(this.tempQuatA);
+    const worldSunDir = sunDir.clone().applyQuaternion(this.tempQuatA).normalize();
     this.earthMat.uniforms.uSunDir.value.copy(worldSunDir);
     this.cloudsMat.uniforms.uSunDir.value.copy(worldSunDir);
     this.atmoMat.uniforms.uSunDir.value.copy(worldSunDir);
@@ -1382,6 +1688,14 @@ export class VRObservatoryController {
       this.emitState(false);
     }
 
+    // Process XR grab / thumbstick / console inputs BEFORE updating astronomical visuals so
+    // rotated lighting & slider changes reflect on the exact same 90Hz/120Hz frame with zero lag!
+    if (!this.isDesktopPreview) {
+      this.updateXRInput(dt);
+    } else if (this.desktopControls) {
+      this.desktopControls.update();
+    }
+
     this.sunMat.uniforms.uTime.value = elapsed;
     this.cloudsMesh.rotation.y += dt * 0.008;
     this.earthMat.uniforms.uCloudOffsetU.value = (this.cloudsMesh.rotation.y / (Math.PI * 2)) % 1;
@@ -1399,12 +1713,6 @@ export class VRObservatoryController {
     );
 
     this.updateAstronomicalVisuals(orbital);
-
-    if (!this.isDesktopPreview) {
-      this.updateXRInput(dt);
-    } else if (this.desktopControls) {
-      this.desktopControls.update();
-    }
 
     this.consoleUI.update(
       {

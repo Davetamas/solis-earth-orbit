@@ -105,7 +105,10 @@ export function VRLaunchPopover({
         </div>
         <div className="vr-tip-row">
           <Sparkles size={13} aria-hidden="true" className="icon-gold" />
-          <span>Left stick: Move · Right stick: 30° snap-turn &amp; scale · Trigger: Click 3D console or Earth</span>
+          <span>
+            1-Hand Trigger/Grip drag: Pan &amp; rotate · 2-Hand grab: Pinch-scale · A/X: Toggle console · B/Y: Reset
+            view · Sticks: Move &amp; snap-turn
+          </span>
         </div>
       </section>
     </div>
