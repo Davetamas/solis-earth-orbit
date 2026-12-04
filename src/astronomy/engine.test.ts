@@ -10,8 +10,11 @@ import {
   computeDaySummary,
   computeLocalSolarState,
   computeOrbitalState,
+  formatHoursHHMM,
   latLonToSphereVec3,
+  normalizeHours,
   observerZenithWorld,
+  resolveTimeZoneInfo,
   sphereVec3ToLatLon,
 } from './engine';
 
@@ -130,5 +133,33 @@ describe('Solis Astronomical Physics Engine', () => {
     expect(minDay).toBeLessThan(9.0);
     expect(maxDay).toBeGreaterThan(15.5);
     expect(maxDay).toBeLessThan(16.5);
+  });
+
+  it('computes accurate local wall-clock sunrise and sunset with DST across timezones', () => {
+    // Budapest June 21 (CEST = UTC+2): Sunrise ~04:46, Sunset ~20:45
+    const bpJun = computeDaySummary(JUNE_SOLSTICE_DOY, 47.4979, 19.0402);
+    const bpJunTz = resolveTimeZoneInfo(JUNE_SOLSTICE_DOY, 19.0402, 'Europe/Budapest');
+    expect(bpJunTz.offsetHours).toBe(2);
+    const bpJunRise = normalizeHours((bpJun.sunriseUtcHours ?? 0) + bpJunTz.offsetHours);
+    const bpJunSet = normalizeHours((bpJun.sunsetUtcHours ?? 0) + bpJunTz.offsetHours);
+    expect(bpJunRise).toBeCloseTo(4.76, 1); // ~04:46
+    expect(bpJunSet).toBeCloseTo(20.75, 1); // ~20:45
+
+    // Budapest Dec 21 (CET = UTC+1): Sunrise ~07:28, Sunset ~15:56
+    const bpDec = computeDaySummary(DECEMBER_SOLSTICE_DOY, 47.4979, 19.0402);
+    const bpDecTz = resolveTimeZoneInfo(DECEMBER_SOLSTICE_DOY, 19.0402, 'Europe/Budapest');
+    expect(bpDecTz.offsetHours).toBe(1);
+    const bpDecRise = normalizeHours((bpDec.sunriseUtcHours ?? 0) + bpDecTz.offsetHours);
+    const bpDecSet = normalizeHours((bpDec.sunsetUtcHours ?? 0) + bpDecTz.offsetHours);
+    expect(bpDecRise).toBeCloseTo(7.47, 1); // ~07:28
+    expect(bpDecSet).toBeCloseTo(15.94, 1); // ~15:56
+    expect(formatHoursHHMM(bpDecRise)).toMatch(/^07:2[6-9]|07:30$/);
+
+    // New York June 21 (EDT = UTC-4): Sunrise ~05:25, Sunset ~20:31
+    const nyJun = computeDaySummary(JUNE_SOLSTICE_DOY, 40.7128, -74.006);
+    const nyJunTz = resolveTimeZoneInfo(JUNE_SOLSTICE_DOY, -74.006, 'America/New_York');
+    expect(nyJunTz.offsetHours).toBe(-4);
+    expect(normalizeHours((nyJun.sunriseUtcHours ?? 0) + nyJunTz.offsetHours)).toBeCloseTo(5.42, 1);
+    expect(normalizeHours((nyJun.sunsetUtcHours ?? 0) + nyJunTz.offsetHours)).toBeCloseTo(20.51, 1);
   });
 });

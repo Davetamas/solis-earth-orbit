@@ -11,7 +11,13 @@ interface Props {
   latitude: number;
   longitude: number;
   locationName: string;
-  onPickLocation: (lat: number, lon: number, customName?: string, customRegion?: string) => void;
+  onPickLocation: (
+    lat: number,
+    lon: number,
+    customName?: string,
+    customRegion?: string,
+    customTimeZone?: string,
+  ) => void;
   onFocusOnEarth: () => void;
 }
 
@@ -48,7 +54,8 @@ export function LocationPickerPopover({
     setGeoStatus('Locating…');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        onPickLocation(pos.coords.latitude, pos.coords.longitude, 'Your Location', 'Detected via GPS');
+        const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        onPickLocation(pos.coords.latitude, pos.coords.longitude, 'Your Location', 'Detected via GPS', userTz);
         setGeoStatus(null);
       },
       () => {
@@ -59,7 +66,7 @@ export function LocationPickerPopover({
   };
 
   const selectPreset = (loc: ObserverLocation) => {
-    onPickLocation(loc.latitude, loc.longitude, loc.name, loc.region);
+    onPickLocation(loc.latitude, loc.longitude, loc.name, loc.region, loc.timeZone);
   };
 
   return (

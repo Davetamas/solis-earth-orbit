@@ -4,16 +4,20 @@ import {
   Compass,
   Globe2,
   MapPin,
+  Moon,
   RotateCcw,
   SlidersHorizontal,
   SplitSquareHorizontal,
   Sun,
+  Sunrise,
+  Sunset,
 } from 'lucide-react';
 import {
   DAYS_IN_YEAR,
   EARTH_DEFAULT_OBLIQUITY_DEG,
   JUNE_SOLSTICE_DOY,
   azimuthToCompass,
+  computeClockTwilightSegments,
   computeDaySummary,
   computeLocalSolarState,
   computeOrbitalState,
@@ -23,6 +27,7 @@ import {
   formatLatLon,
   formatLightTime,
   normalizeHours,
+  resolveTimeZoneInfo,
 } from './astronomy/engine';
 import { PRESET_LOCATIONS, describeCoordinates } from './astronomy/locations';
 import { AnnualDaylightChart } from './components/AnnualDaylightChart';
@@ -63,6 +68,7 @@ export function App() {
   const [longitude, setLongitude] = useState<number>(defaultLoc.longitude);
   const [locationName, setLocationName] = useState<string>(defaultLoc.name);
   const [locationRegion, setLocationRegion] = useState<string>(defaultLoc.region);
+  const [timeZone, setTimeZone] = useState<string | undefined>(defaultLoc.timeZone);
 
   // Playback state
   const [playing, setPlaying] = useState<boolean>(!prefersReducedMotion);
@@ -121,8 +127,18 @@ export function App() {
     [dayOfYear, latitude, longitude, obliquityDeg],
   );
 
+  const tzInfo = useMemo(
+    () => resolveTimeZoneInfo(dayOfYear, longitude, timeZone),
+    [dayOfYear, longitude, timeZone],
+  );
+
+  const clockSegments = useMemo(
+    () => computeClockTwilightSegments(dayOfYear, latitude, longitude, tzInfo.offsetHours, obliquityDeg),
+    [dayOfYear, latitude, longitude, tzInfo.offsetHours, obliquityDeg],
+  );
+
   const handlePickLocation = useCallback(
-    (lat: number, lon: number, customName?: string, customRegion?: string) => {
+    (lat: number, lon: number, customName?: string, customRegion?: string, customTimeZone?: string) => {
       const clampedLat = Math.max(-89.8, Math.min(89.8, lat));
       const wrappedLon = ((((lon + 180) % 360) + 360) % 360) - 180;
       setLatitude(clampedLat);
@@ -130,10 +146,12 @@ export function App() {
       if (customName) {
         setLocationName(customName);
         setLocationRegion(customRegion ?? '');
+        setTimeZone(customTimeZone);
       } else {
         const desc = describeCoordinates(clampedLat, wrappedLon);
         setLocationName(desc.name);
         setLocationRegion(desc.region);
+        setTimeZone(desc.timeZone);
       }
     },
     [],
@@ -254,7 +272,10 @@ export function App() {
       setDayOfYear(s.dayOfYear);
       setUtcHours(s.utcHours);
       if (s.latitude !== undefined && s.longitude !== undefined) {
-        handlePickLocation(s.latitude, s.longitude, s.locationName, s.locationRegion);
+        const presetMatch = PRESET_LOCATIONS.find(
+          (p) => Math.abs(p.latitude - s.latitude!) < 0.2 && Math.abs(p.longitude - s.longitude!) < 0.2,
+        );
+        handlePickLocation(s.latitude, s.longitude, s.locationName, s.locationRegion, presetMatch?.timeZone);
       }
       if (s.obliquityDeg !== undefined) {
         setObliquityDeg(s.obliquityDeg);
@@ -276,14 +297,19 @@ export function App() {
     [handlePickLocation],
   );
 
-  // Convert desired Local Solar Time back to exact UTC hours for smooth scrubbing
-  const handleChangeLocalSolarHour = useCallback(
-    (localSolarHour: number) => {
-      const targetUtc = normalizeHours(localSolarHour - longitude / 15 - orbital.equationOfTimeMin / 60);
-      setUtcHours(targetUtc);
+  // Convert desired Local Wall-Clock Time back to exact UTC hours for smooth scrubbing
+  const handleChangeLocalClockHour = useCallback(
+    (localClockHour: number) => {
+      setUtcHours(normalizeHours(localClockHour - tzInfo.offsetHours));
     },
-    [longitude, orbital.equationOfTimeMin],
+    [tzInfo.offsetHours],
   );
+
+  const jumpToUtcEvent = useCallback((targetUtc: number | null) => {
+    if (targetUtc === null) return;
+    setPlaying(false);
+    setUtcHours(normalizeHours(targetUtc));
+  }, []);
 
   const handleCameraModeChange = useCallback((mode: SpaceCameraMode) => {
     setCameraMode(mode);
@@ -569,8 +595,125 @@ export function App() {
             </div>
           </div>
 
-          {/* Local Day Breakdown Metrics & Pedagogical Gauges */}
+          {/* Local Day Breakdown Metrics, Interactive Sun Schedule & Pedagogical Gauges */}
           <div className="sky-telemetry-panel">
+            {/* Clickable Sunrise / Solar Noon / Sunset Schedule Bar (Real Local Clock Time) */}
+            <div className="sun-schedule-bar" role="group" aria-label={`Sun schedule in ${tzInfo.label} (click to jump)`}>
+              {daySummary.regime === 'normal' ? (
+                <>
+                  <button
+                    type="button"
+                    className="sun-event-btn is-rise"
+                    title="Jump simulation to exact Sunrise"
+                    onClick={() => jumpToUtcEvent(daySummary.sunriseUtcHours)}
+                  >
+                    <Sunrise size={15} aria-hidden="true" className="icon-gold" />
+                    <div className="sun-event-text">
+                      <span className="sun-event-label">Sunrise</span>
+                      <strong className="mono-val">
+                        {formatHoursHHMM(
+                          daySummary.sunriseUtcHours !== null
+                            ? daySummary.sunriseUtcHours + tzInfo.offsetHours
+                            : null,
+                        )}
+                        <small> {tzInfo.label}</small>
+                      </strong>
+                      <span className="sun-event-meta">
+                        {daySummary.sunriseAzimuthDeg !== null
+                          ? azimuthToCompass(daySummary.sunriseAzimuthDeg)
+                          : ''}
+                        {daySummary.civilDawnUtcHours !== null
+                          ? ` · Dawn ${formatHoursHHMM(daySummary.civilDawnUtcHours + tzInfo.offsetHours)}`
+                          : ''}
+                      </span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="sun-event-btn is-noon"
+                    title="Jump simulation to exact Solar Noon (highest Sun)"
+                    onClick={() => jumpToUtcEvent(daySummary.solarNoonUtcHours)}
+                  >
+                    <Sun size={15} aria-hidden="true" className="icon-gold" />
+                    <div className="sun-event-text">
+                      <span className="sun-event-label">Solar Noon</span>
+                      <strong className="mono-val">
+                        {formatHoursHHMM(daySummary.solarNoonUtcHours + tzInfo.offsetHours)}
+                        <small> {tzInfo.label}</small>
+                      </strong>
+                      <span className="sun-event-meta">Peak {daySummary.solarNoonAltitudeDeg.toFixed(1)}°</span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="sun-event-btn is-set"
+                    title="Jump simulation to exact Sunset"
+                    onClick={() => jumpToUtcEvent(daySummary.sunsetUtcHours)}
+                  >
+                    <Sunset size={15} aria-hidden="true" className="icon-rose" />
+                    <div className="sun-event-text">
+                      <span className="sun-event-label">Sunset</span>
+                      <strong className="mono-val">
+                        {formatHoursHHMM(
+                          daySummary.sunsetUtcHours !== null
+                            ? daySummary.sunsetUtcHours + tzInfo.offsetHours
+                            : null,
+                        )}
+                        <small> {tzInfo.label}</small>
+                      </strong>
+                      <span className="sun-event-meta">
+                        {daySummary.sunsetAzimuthDeg !== null
+                          ? azimuthToCompass(daySummary.sunsetAzimuthDeg)
+                          : ''}
+                        {daySummary.civilDuskUtcHours !== null
+                          ? ` · Dusk ${formatHoursHHMM(daySummary.civilDuskUtcHours + tzInfo.offsetHours)}`
+                          : ''}
+                      </span>
+                    </div>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="sun-event-btn is-noon"
+                    onClick={() => jumpToUtcEvent(daySummary.solarNoonUtcHours)}
+                  >
+                    <Sun size={15} aria-hidden="true" className="icon-gold" />
+                    <div className="sun-event-text">
+                      <span className="sun-event-label">
+                        {daySummary.regime === 'polar-day' ? 'Highest Sun (No Sunset)' : 'Brightest Noon (No Sunrise)'}
+                      </span>
+                      <strong className="mono-val">
+                        {formatHoursHHMM(daySummary.solarNoonUtcHours + tzInfo.offsetHours)}{' '}
+                        <small>{tzInfo.label}</small> · {daySummary.solarNoonAltitudeDeg >= 0 ? '+' : ''}
+                        {daySummary.solarNoonAltitudeDeg.toFixed(1)}°
+                      </strong>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className="sun-event-btn is-set"
+                    onClick={() => jumpToUtcEvent(daySummary.solarMidnightUtcHours)}
+                  >
+                    <Moon size={15} aria-hidden="true" className="icon-cyan" />
+                    <div className="sun-event-text">
+                      <span className="sun-event-label">
+                        {daySummary.regime === 'polar-day' ? 'Midnight Sun Low Point' : 'Solar Midnight Deepest'}
+                      </span>
+                      <strong className="mono-val">
+                        {formatHoursHHMM(daySummary.solarMidnightUtcHours + tzInfo.offsetHours)}{' '}
+                        <small>{tzInfo.label}</small> · {daySummary.solarMidnightAltitudeDeg >= 0 ? '+' : ''}
+                        {daySummary.solarMidnightAltitudeDeg.toFixed(1)}°
+                      </strong>
+                    </div>
+                  </button>
+                </>
+              )}
+            </div>
+
             <div className="metrics-grid">
               <div className="metric-box">
                 <span className="micro-label">Daylight Length</span>
@@ -582,11 +725,7 @@ export function App() {
                       : formatDurationHM(daySummary.daylightHours)}
                 </strong>
                 <span className="metric-sub">
-                  {daySummary.regime === 'normal'
-                    ? `Rise ${formatHoursHHMM(daySummary.sunriseLocalSolarHours)} · Set ${formatHoursHHMM(daySummary.sunsetLocalSolarHours)}`
-                    : daySummary.regime === 'polar-day'
-                      ? `Min alt +${daySummary.solarMidnightAltitudeDeg.toFixed(1)}° at midnight`
-                      : `Max alt ${daySummary.solarNoonAltitudeDeg.toFixed(1)}° at noon`}
+                  Night {formatDurationHM(daySummary.nightHours)} · {tzInfo.isIana ? tzInfo.label : `${tzInfo.label} approx`}
                 </span>
               </div>
 
@@ -667,11 +806,13 @@ export function App() {
         speedMultiplier={speedMultiplier}
         local={localSolar}
         summary={daySummary}
+        tzInfo={tzInfo}
+        clockSegments={clockSegments}
         onTogglePlay={() => setPlaying((p) => !p)}
         onChangeMotionMode={setMotionMode}
         onChangeSpeed={setSpeedMultiplier}
         onChangeDay={setDayOfYear}
-        onChangeLocalSolarHour={handleChangeLocalSolarHour}
+        onChangeLocalClockHour={handleChangeLocalClockHour}
         onJumpToday={handleJumpToday}
       />
     </div>

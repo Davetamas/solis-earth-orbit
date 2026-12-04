@@ -10,6 +10,7 @@ import {
   normalizeHours,
   type DaySummary,
   type LocalSolarState,
+  type TimeZoneInfo,
   type TwilightPhase,
 } from '../astronomy/engine';
 
@@ -23,11 +24,13 @@ interface Props {
   speedMultiplier: number;
   local: LocalSolarState;
   summary: DaySummary;
+  tzInfo: TimeZoneInfo;
+  clockSegments: DaySummary['twilightSegments'];
   onTogglePlay: () => void;
   onChangeMotionMode: (mode: MotionMode) => void;
   onChangeSpeed: (mult: number) => void;
   onChangeDay: (doy: number) => void;
-  onChangeLocalSolarHour: (localSolarHour: number) => void;
+  onChangeLocalClockHour: (localClockHour: number) => void;
   onJumpToday: () => void;
 }
 
@@ -42,22 +45,25 @@ const PHASE_COLORS: Record<TwilightPhase, string> = {
 
 export function TimeDeck({
   dayOfYear,
+  utcHours,
   playing,
   motionMode,
   speedMultiplier,
   local,
   summary,
+  tzInfo,
+  clockSegments,
   onTogglePlay,
   onChangeMotionMode,
   onChangeSpeed,
   onChangeDay,
-  onChangeLocalSolarHour,
+  onChangeLocalClockHour,
   onJumpToday,
 }: Props) {
   const dateInfo = formatDayOfYear(dayOfYear);
 
-  // Build exact CSS linear-gradient representing the 24-hour local solar day daylight/twilight breakdown!
-  const gradientStops = summary.twilightSegments
+  // Build exact CSS linear-gradient representing the 24-hour local wall-clock daylight/twilight breakdown!
+  const gradientStops = clockSegments
     .map((seg) => {
       const col = PHASE_COLORS[seg.phase];
       const p0 = ((seg.startHour / 24) * 100).toFixed(2);
@@ -71,11 +77,15 @@ export function TimeDeck({
   const quickDates = [
     { label: 'Mar Eq', doy: MARCH_EQUINOX_DOY, title: 'March Equinox (~Mar 20)' },
     { label: 'Jun Sol', doy: JUNE_SOLSTICE_DOY, title: 'June Solstice (~Jun 21)' },
-    { label: 'Sep Eq', doy: SEPTEMBER_EQUINOX_DOY, title: 'September Equinox (~Sep 22)' },
+    { label: 'Sep Eq', doy: SEPTEMBER_EQUINOX_DOY, title: 'September Equinox (~Sep 23)' },
     { label: 'Dec Sol', doy: DECEMBER_SOLSTICE_DOY, title: 'December Solstice (~Dec 21)' },
   ];
 
-  const solarHourVal = normalizeHours(local.localSolarTimeHours);
+  const localClockHour = normalizeHours(utcHours + tzInfo.offsetHours);
+  const sunriseClockPct =
+    summary.sunriseUtcHours !== null ? (normalizeHours(summary.sunriseUtcHours + tzInfo.offsetHours) / 24) * 100 : null;
+  const sunsetClockPct =
+    summary.sunsetUtcHours !== null ? (normalizeHours(summary.sunsetUtcHours + tzInfo.offsetHours) / 24) * 100 : null;
 
   return (
     <footer className="time-deck" aria-label="Simulation Time & Season Controls">
@@ -129,7 +139,7 @@ export function TimeDeck({
       <div className="deck-slider-block">
         <div className="slider-header">
           <label htmlFor="day-slider">
-            Day of Year: <strong className="mono-val">{dateInfo.label}</strong>
+            Day: <strong className="mono-val">{dateInfo.label}</strong>
           </label>
           <div className="season-chips">
             {quickDates.map((q) => (
@@ -163,16 +173,24 @@ export function TimeDeck({
         </div>
       </div>
 
-      {/* Right: 24-Hour Local Solar Day Scrubber painted with live daylight & twilight bar! */}
+      {/* Right: 24-Hour Real Local Clock Scrubber painted with live daylight & twilight bar + Sunrise/Sunset ticks */}
       <div className="deck-slider-block">
         <div className="slider-header">
           <label htmlFor="time-slider">
-            Local Solar Time: <strong className="mono-val">{formatHoursHHMM(solarHourVal)}</strong>
+            Local Time: <strong className="mono-val">{formatHoursHHMM(localClockHour)}</strong>{' '}
+            <span className="tz-tag">{tzInfo.label}</span>
           </label>
           <span className={`phase-pill phase-${local.phase}`}>{local.phaseLabel}</span>
         </div>
         <div className="daylight-scrubber-wrap">
-          <div className="daylight-bar-bg" style={{ background: timeTrackBg }} aria-hidden="true" />
+          <div className="daylight-bar-bg" style={{ background: timeTrackBg }} aria-hidden="true">
+            {sunriseClockPct !== null && (
+              <span className="sun-event-tick tick-rise" style={{ left: `${sunriseClockPct}%` }} />
+            )}
+            {sunsetClockPct !== null && (
+              <span className="sun-event-tick tick-set" style={{ left: `${sunsetClockPct}%` }} />
+            )}
+          </div>
           <input
             id="time-slider"
             type="range"
@@ -180,9 +198,9 @@ export function TimeDeck({
             min={0}
             max={23.98}
             step={0.04}
-            value={solarHourVal}
-            onChange={(e) => onChangeLocalSolarHour(parseFloat(e.target.value))}
-            aria-valuetext={`${formatHoursHHMM(solarHourVal)} local solar time, ${local.phaseLabel}`}
+            value={localClockHour}
+            onChange={(e) => onChangeLocalClockHour(parseFloat(e.target.value))}
+            aria-valuetext={`${formatHoursHHMM(localClockHour)} ${tzInfo.label}, ${local.phaseLabel}`}
           />
         </div>
       </div>

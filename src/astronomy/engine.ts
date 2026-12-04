@@ -120,7 +120,10 @@ export interface DaySummary {
   sunsetLocalSolarHours: number | null;
   sunriseUtcHours: number | null;
   sunsetUtcHours: number | null;
+  civilDawnUtcHours: number | null;
+  civilDuskUtcHours: number | null;
   solarNoonUtcHours: number;
+  solarMidnightUtcHours: number;
   solarNoonAltitudeDeg: number;
   solarMidnightAltitudeDeg: number;
   sunriseAzimuthDeg: number | null;
@@ -130,6 +133,12 @@ export interface DaySummary {
     endHour: number;
     phase: TwilightPhase;
   }>;
+}
+
+export interface TimeZoneInfo {
+  offsetHours: number; // Real UTC offset in hours on this date (includes DST when IANA tz is set)
+  label: string; // e.g. "CEST", "EDT", "JST", or "UTC+2"
+  isIana: boolean;
 }
 
 export interface SunPathPoint {
@@ -499,6 +508,7 @@ export function computeDaySummary(
   const cosH0 = (sinHorizon - Math.sin(phi) * Math.sin(delta)) / (Math.cos(phi) * Math.cos(delta));
 
   const solarNoonUtcHours = normalizeHours(12 - longitudeDeg / 15 - orb.equationOfTimeMin / 60);
+  const solarMidnightUtcHours = normalizeHours(solarNoonUtcHours + 12);
   const solarNoonAltitudeDeg = 90 - Math.abs(latitudeDeg - orb.solarDeclinationDeg);
   const solarMidnightAltitudeDeg = -(90 - Math.abs(latitudeDeg + orb.solarDeclinationDeg));
 
@@ -508,8 +518,19 @@ export function computeDaySummary(
   let sunsetLocalSolarHours: number | null = null;
   let sunriseUtcHours: number | null = null;
   let sunsetUtcHours: number | null = null;
+  let civilDawnUtcHours: number | null = null;
+  let civilDuskUtcHours: number | null = null;
   let sunriseAzimuthDeg: number | null = null;
   let sunsetAzimuthDeg: number | null = null;
+
+  // Civil twilight threshold (-6° solar depression)
+  const sinCivil = Math.sin(-6.0 * DEG2RAD);
+  const cosHCivil = (sinCivil - Math.sin(phi) * Math.sin(delta)) / (Math.cos(phi) * Math.cos(delta));
+  if (cosHCivil > -1 && cosHCivil < 1) {
+    const halfCivilHours = (Math.acos(cosHCivil) * RAD2DEG) / 15;
+    civilDawnUtcHours = normalizeHours(solarNoonUtcHours - halfCivilHours);
+    civilDuskUtcHours = normalizeHours(solarNoonUtcHours + halfCivilHours);
+  }
 
   if (cosH0 <= -1) {
     regime = 'polar-day';
@@ -561,13 +582,104 @@ export function computeDaySummary(
     sunsetLocalSolarHours,
     sunriseUtcHours,
     sunsetUtcHours,
+    civilDawnUtcHours,
+    civilDuskUtcHours,
     solarNoonUtcHours,
+    solarMidnightUtcHours,
     solarNoonAltitudeDeg,
     solarMidnightAltitudeDeg,
     sunriseAzimuthDeg,
     sunsetAzimuthDeg,
     twilightSegments,
   };
+}
+
+/**
+ * Resolve real UTC offset (including Daylight Saving Time when an IANA timezone is provided)
+ * and short timezone abbreviation (e.g. CEST, CET, EDT, EST, JST, or UTC+2) for a given 2026 day.
+ */
+export function resolveTimeZoneInfo(
+  dayOfYear: number,
+  longitudeDeg: number,
+  ianaTimeZone?: string,
+): TimeZoneInfo {
+  const approxNoonMs = Date.UTC(2026, 0, 1, 12, 0, 0) + (Math.floor(dayOfYear) - 1) * 86_400_000;
+  const date = new Date(approxNoonMs);
+
+  if (ianaTimeZone) {
+    try {
+      // Extract numeric UTC offset reliably using shortOffset ("GMT+2", "GMT-4", "GMT+5:30")
+      const offsetParts = new Intl.DateTimeFormat('en-US', {
+        timeZone: ianaTimeZone,
+        timeZoneName: 'shortOffset',
+      }).formatToParts(date);
+      const rawOffset = offsetParts.find((p) => p.type === 'timeZoneName')?.value ?? 'GMT';
+      let offsetHours = 0;
+      const m = rawOffset.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
+      if (m) {
+        const sign = m[1] === '-' ? -1 : 1;
+        offsetHours = sign * (parseInt(m[2], 10) + (m[3] ? parseInt(m[3], 10) / 60 : 0));
+      }
+
+      // Friendly short name ("CEST", "EDT", "JST", etc.; fallback to clean UTC±X)
+      const shortParts = new Intl.DateTimeFormat('en-US', {
+        timeZone: ianaTimeZone,
+        timeZoneName: 'short',
+      }).formatToParts(date);
+      let label = shortParts.find((p) => p.type === 'timeZoneName')?.value ?? rawOffset;
+      if (label.startsWith('GMT')) {
+        label = label.replace('GMT', 'UTC');
+      }
+      return { offsetHours, label, isIana: true };
+    } catch {
+      // Fall through to standard longitude zone offset if runtime lacks the IANA zone
+    }
+  }
+
+  const offsetHours = Math.round(longitudeDeg / 15);
+  const label = offsetHours === 0 ? 'UTC' : `UTC${offsetHours > 0 ? '+' : ''}${offsetHours}`;
+  return { offsetHours, label, isIana: false };
+}
+
+/**
+ * Sample 24-hour local-clock twilight segments (00:00..24:00 in the location's real local timezone!)
+ * so the Time Deck daylight bar aligns directly with local wall-clock sunrise/sunset times.
+ */
+export function computeClockTwilightSegments(
+  dayOfYear: number,
+  latitudeDeg: number,
+  longitudeDeg: number,
+  tzOffsetHours: number,
+  obliquityDeg: number = EARTH_DEFAULT_OBLIQUITY_DEG,
+): DaySummary['twilightSegments'] {
+  const approxNoonUtc = normalizeHours(12 - longitudeDeg / 15);
+  const orb = computeOrbitalState(dayOfYear, approxNoonUtc, obliquityDeg);
+  const phi = clamp(latitudeDeg, -89.999, 89.999) * DEG2RAD;
+  const delta = orb.solarDeclinationDeg * DEG2RAD;
+
+  const steps = 96;
+  const segments: DaySummary['twilightSegments'] = [];
+  for (let i = 0; i < steps; i++) {
+    const localStart = (i / steps) * 24;
+    const localMid = ((i + 0.5) / steps) * 24;
+    const utcMid = normalizeHours(localMid - tzOffsetHours);
+    const solarMid = normalizeHours(utcMid + longitudeDeg / 15 + orb.equationOfTimeMin / 60);
+    const H = (solarMid - 12) * 15 * DEG2RAD;
+    const sinAlt = clamp(Math.sin(phi) * Math.sin(delta) + Math.cos(phi) * Math.cos(delta) * Math.cos(H), -1, 1);
+    const altDeg = Math.asin(sinAlt) * RAD2DEG;
+    const { phase } = classifyTwilightPhase(altDeg);
+    const prev = segments[segments.length - 1];
+    if (prev && prev.phase === phase) {
+      prev.endHour = ((i + 1) / steps) * 24;
+    } else {
+      segments.push({
+        startHour: localStart,
+        endHour: ((i + 1) / steps) * 24,
+        phase,
+      });
+    }
+  }
+  return segments;
 }
 
 /**
