@@ -138,7 +138,8 @@ export class SpaceSceneController {
   private currentLon = 19.0402;
   private currentObliquityBuilt = -999;
   private currentExaggerateBuilt = false;
-  private cameraMode: SpaceCameraMode = 'earth';
+  private cameraMode: SpaceCameraMode = 'orbit';
+  private followEarth = false;
   private options: SpaceVisualOptions = {
     showClouds: true,
     showAxis: true,
@@ -154,7 +155,6 @@ export class SpaceSceneController {
   private desiredCamPos = new THREE.Vector3(0, 26, 44);
   private cameraTransitionAlpha = 0;
   private prevEarthPos = new THREE.Vector3();
-  private isUserDragging = false;
 
   // Pointer picking state
   private raycaster = new THREE.Raycaster();
@@ -194,11 +194,7 @@ export class SpaceSceneController {
     this.controls.minDistance = 3.1;
     this.controls.maxDistance = 135;
     this.controls.addEventListener('start', () => {
-      this.isUserDragging = true;
       this.cameraTransitionAlpha = 0;
-    });
-    this.controls.addEventListener('end', () => {
-      this.isUserDragging = false;
     });
 
     // Build deep space starfield
@@ -318,11 +314,11 @@ export class SpaceSceneController {
     this.sunRaysGroup = this.buildParallelSunRays();
     this.earthOrbitCarrier.add(this.sunRaysGroup);
 
-    // Initial state sync
+    // Initial state sync — start in static Full Orbit view so Earth glides cleanly around the Sun
     this.rebuildOrbitTrack(false);
     this.updateState(initialOrbital, this.currentLat, this.currentLon);
     this.prevEarthPos.copy(this.earthOrbitCarrier.position);
-    this.snapCameraForMode('earth', true);
+    this.snapCameraForMode('orbit', true);
 
     // Pointer interaction listeners
     const dom = this.renderer.domElement;
@@ -729,12 +725,17 @@ export class SpaceSceneController {
   }
 
   private syncOrbitOverlayVisibility() {
-    const isOrbitView = this.cameraMode === 'orbit';
-    this.orbitLabelsGroup.visible = isOrbitView && this.options.showOrbitLabels;
-    this.orbitMilestonesGroup.visible = isOrbitView;
+    const camDistEarth = this.camera.position.distanceTo(this.earthOrbitCarrier.position);
+    const showOrbitOverlays = camDistEarth > 18;
+    this.orbitLabelsGroup.visible = showOrbitOverlays && this.options.showOrbitLabels;
+    this.orbitMilestonesGroup.visible = showOrbitOverlays;
     if (this.northPoleLabelSprite) {
       this.northPoleLabelSprite.visible = this.cameraMode !== 'north-pole';
     }
+  }
+
+  public setFollowEarth(follow: boolean) {
+    this.followEarth = follow;
   }
 
   public updateState(orbital: OrbitalState, latitudeDeg: number, longitudeDeg: number) {
@@ -750,7 +751,8 @@ export class SpaceSceneController {
     const deltaMove = newEarthPos.clone().sub(this.prevEarthPos);
     this.earthOrbitCarrier.position.copy(newEarthPos);
 
-    if (this.cameraMode !== 'orbit' && this.cameraTransitionAlpha <= 0.001) {
+    // Camera stays 100% STATIC by default! Only translate with Earth when Follow Earth is explicitly enabled.
+    if (this.followEarth && this.cameraTransitionAlpha <= 0.001) {
       this.controls.target.add(deltaMove);
       this.camera.position.add(deltaMove);
     }
@@ -792,14 +794,6 @@ export class SpaceSceneController {
       new THREE.Vector3(0, 1, 0),
       subPos.clone().normalize(),
     );
-
-    if (this.cameraMode === 'tilt' && !this.isUserDragging && this.cameraTransitionAlpha <= 0.001) {
-      const dist = this.camera.position.distanceTo(newEarthPos);
-      const sideDir = new THREE.Vector3(-sunDir.z, 0.08, sunDir.x).normalize();
-      const targetCam = newEarthPos.clone().add(sideDir.multiplyScalar(Math.max(dist, 6.4)));
-      this.camera.position.lerp(targetCam, 0.08);
-      this.controls.target.lerp(newEarthPos, 0.14);
-    }
   }
 
   public setOptions(opts: Partial<SpaceVisualOptions>) {
@@ -963,6 +957,7 @@ export class SpaceSceneController {
     }
 
     this.controls.update();
+    this.syncOrbitOverlayVisibility();
     this.renderer.render(this.scene, this.camera);
   };
 

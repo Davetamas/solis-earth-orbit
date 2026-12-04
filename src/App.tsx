@@ -3,6 +3,7 @@ import {
   BookOpen,
   Compass,
   Globe2,
+  Lock,
   MapPin,
   Moon,
   RotateCcw,
@@ -11,6 +12,7 @@ import {
   Sun,
   Sunrise,
   Sunset,
+  Unlock,
 } from 'lucide-react';
 import {
   DAYS_IN_YEAR,
@@ -75,9 +77,10 @@ export function App() {
   const [motionMode, setMotionMode] = useState<MotionMode>('day');
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
 
-  // View & UI panel state
+  // View & UI panel state — start in Full Orbit with static camera so scrubbing the year clearly reveals axial tilt
   const [viewMode, setViewMode] = useState<ViewMode>('split');
-  const [cameraMode, setCameraMode] = useState<SpaceCameraMode>('earth');
+  const [cameraMode, setCameraMode] = useState<SpaceCameraMode>('orbit');
+  const [followEarth, setFollowEarth] = useState<boolean>(false);
   const [locationOpen, setLocationOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [lessonIndex, setLessonIndex] = useState<number | null>(null);
@@ -166,7 +169,8 @@ export function App() {
       onPickLocation: (lat, lon) => handlePickLocation(lat, lon),
       onHoverCoords: (coords) => setHoverCoords(coords),
     });
-    ctrl.setCameraMode('earth');
+    ctrl.setCameraMode('orbit');
+    ctrl.setFollowEarth(false);
     spaceCtrlRef.current = ctrl;
     return () => {
       ctrl.dispose();
@@ -200,6 +204,10 @@ export function App() {
   useEffect(() => {
     skyCtrlRef.current?.setOptions(skyOptions);
   }, [skyOptions]);
+
+  useEffect(() => {
+    spaceCtrlRef.current?.setFollowEarth(followEarth);
+  }, [followEarth]);
 
   // Trigger smooth resize when switching Split / Space / Sky view modes
   useEffect(() => {
@@ -313,6 +321,9 @@ export function App() {
 
   const handleCameraModeChange = useCallback((mode: SpaceCameraMode) => {
     setCameraMode(mode);
+    if (mode === 'orbit') {
+      setFollowEarth(false);
+    }
     spaceCtrlRef.current?.setCameraMode(mode);
   }, []);
 
@@ -456,7 +467,7 @@ export function App() {
         >
           <div ref={spaceContainerRef} className="webgl-mount" />
 
-          {/* Space Camera Preset Pills */}
+          {/* Space Camera Preset Pills + Optional Follow Earth Toggle */}
           <div className="pane-top-overlay">
             <div className="camera-pills" role="group" aria-label="Space camera viewpoints">
               {(
@@ -478,6 +489,21 @@ export function App() {
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              className={`cam-pill follow-pill ${followEarth ? 'is-active' : ''}`}
+              aria-pressed={followEarth}
+              title={
+                followEarth
+                  ? 'Camera translates with Earth — click to make camera static'
+                  : 'Camera stays static as Earth orbits — click to follow Earth'
+              }
+              onClick={() => setFollowEarth((f) => !f)}
+            >
+              {followEarth ? <Lock size={12} aria-hidden="true" /> : <Unlock size={12} aria-hidden="true" />}
+              <span>{followEarth ? 'Following Earth' : 'Static Camera'}</span>
+            </button>
           </div>
 
           {/* Live Orbital Telemetry Pill (Bottom-Left of Space View) */}

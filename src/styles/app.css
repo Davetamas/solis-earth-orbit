@@ -355,6 +355,10 @@ button {
   color: #f0f9ff;
 }
 
+.follow-pill {
+  pointer-events: auto;
+}
+
 .orbital-hud {
   position: absolute;
   left: 0.75rem;
