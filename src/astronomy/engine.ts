@@ -22,20 +22,33 @@ export const EARTH_DEFAULT_OBLIQUITY_DEG = 23.4393;
 export const EARTH_ECCENTRICITY = 0.0167086;
 export const EARTH_SEMI_MAJOR_AXIS_AU = 1.000001018;
 export const AU_IN_MILLION_KM = 149.5978707;
+export const EARTH_RADIUS_KM = 6371.0;
+export const SUN_RADIUS_KM = 696340.0;
+export const MOON_RADIUS_KM = 1737.4;
+export const MOON_ORBIT_RADIUS_KM = 384400.0;
+export const SPEED_OF_LIGHT_KM_S = 299792.458;
 export const SOLAR_CONSTANT_WM2 = 1361; // Top-of-atmosphere solar irradiance at 1 AU
 export const TROPICAL_YEAR_DAYS = 365.2422;
+export const MOON_SIDEREAL_PERIOD_DAYS = 27.321661;
 export const DAYS_IN_YEAR = 365;
 
-// Reference calendar day-of-year (1-based, Jan 1 = 1) for a standard non-leap year (e.g. 2026)
-export const PERIHELION_DOY = 3.0; // ~Jan 3
-export const MARCH_EQUINOX_DOY = 79.6; // ~Mar 20
-export const JUNE_SOLSTICE_DOY = 172.3; // ~Jun 21
-export const APHELION_DOY = 185.8; // ~Jul 4
-export const SEPTEMBER_EQUINOX_DOY = 265.9; // ~Sep 22
-export const DECEMBER_SOLSTICE_DOY = 355.9; // ~Dec 21
+// Exact 1:1 dimensionless ratios relative to Earth radius (R_E = 1.0)
+export const TRUE_SUN_RADIUS_IN_RE = SUN_RADIUS_KM / EARTH_RADIUS_KM; // ≈ 109.298
+export const TRUE_AU_IN_RE = (AU_IN_MILLION_KM * 1e6) / EARTH_RADIUS_KM; // ≈ 23,481.07
+export const TRUE_MOON_RADIUS_IN_RE = MOON_RADIUS_KM / EARTH_RADIUS_KM; // ≈ 0.2727
+export const TRUE_MOON_ORBIT_IN_RE = MOON_ORBIT_RADIUS_KM / EARTH_RADIUS_KM; // ≈ 60.336
 
-// Ecliptic longitude of Earth's perihelion (apparent solar longitude at perihelion ≈ 282.94°)
-export const SOLAR_LONGITUDE_AT_PERIHELION_DEG = 282.9373;
+// Reference calendar day-of-year (1-based integer day, Jan 1 = 1) for 2026 (standard non-leap year)
+export const PERIHELION_DOY = 3; // Jan 3, 2026 (17:16 UTC · 147.10M km)
+export const MARCH_EQUINOX_DOY = 79; // Mar 20, 2026 (14:46 UTC)
+export const JUNE_SOLSTICE_DOY = 172; // Jun 21, 2026 (08:24 UTC)
+export const APHELION_DOY = 185; // Jul 4, 2026 (19:54 UTC · 152.10M km)
+export const SEPTEMBER_EQUINOX_DOY = 266; // Sep 23, 2026 (00:05 UTC)
+export const DECEMBER_SOLSTICE_DOY = 355; // Dec 21, 2026 (20:50 UTC)
+
+// Julian Day for 2026-01-01 00:00:00 UTC (used for high-precision Meeus Chapter 25 ephemeris)
+export const JD_2026_JAN_1_UTC = 2461041.5;
+export const JD_J2000 = 2451545.0;
 
 export type TwilightPhase =
   | 'daylight'
@@ -64,7 +77,12 @@ export interface OrbitalState {
   equationOfTimeMin: number; // Apparent - Mean solar time in minutes
   distanceAU: number; // Earth-Sun distance in AU
   distanceMillionKm: number; // Earth-Sun distance in million km
+  distanceInEarthDiameters: number; // How many Earth widths fit between Earth & Sun (~11,740)
+  distanceInSunDiameters: number; // How many Sun widths fit between Earth & Sun (~107.4)
+  lightTravelSeconds: number; // Sunlight travel time in seconds (~499s = 8m 19s)
+  solarAngularDiameterDeg: number; // Apparent Sun width in sky (~0.533°)
   orbitalSpeedKmS: number; // Instantaneous orbital speed (km/s)
+  moonOrbitAngleRad: number; // Geocentric lunar orbital longitude (radians)
   subsolarLatDeg: number; // Latitude where Sun is directly at zenith
   subsolarLonDeg: number; // Longitude (-180..180, E+) where Sun is directly at zenith
   earthPositionAU: Vec3; // Heliocentric position in Three.js Y-up coords
@@ -128,6 +146,8 @@ export interface AnnualDayPoint {
   noonAltitudeDeg: number;
   declinationDeg: number;
   distanceAU: number;
+  distanceMillionKm: number;
+  orbitalSpeedKmS: number;
 }
 
 export interface AnalemmaPoint {
@@ -184,41 +204,61 @@ export function atmosphericRefractionDeg(trueAltitudeDeg: number): number {
 }
 
 /**
- * Compute full heliocentric & geocentric orbital state for any dayOfYear [1..366),
- * utcHours [0..24), and optional axial tilt / eccentricity overrides.
+ * Compute full heliocentric & geocentric orbital state using Jean Meeus
+ * ("Astronomical Algorithms", Ch. 25) Julian ephemeris equations for high-accuracy
+ * daily Earth-Sun distance (within ~0.00005 AU / ~7,500 km), solar longitude (~0.01°),
+ * Equation of Time, and Keplerian orbital speed.
  */
 export function computeOrbitalState(
   dayOfYear: number,
   utcHours: number,
   obliquityDeg: number = EARTH_DEFAULT_OBLIQUITY_DEG,
-  eccentricity: number = EARTH_ECCENTRICITY,
+  eccentricityOverride?: number,
 ): OrbitalState {
-  const fracDay = dayOfYear + utcHours / 24;
-  // Mean anomaly measured from perihelion (~Jan 3.0)
-  const daysSincePerihelion = fracDay - PERIHELION_DOY;
-  const meanAnomalyDeg = normalizeDeg((360 / TROPICAL_YEAR_DAYS) * daysSincePerihelion);
+  // Exact Julian Date and Julian centuries T from J2000.0 (2000-01-01 12:00 TT)
+  const jd = JD_2026_JAN_1_UTC + (dayOfYear - 1) + utcHours / 24;
+  const T = (jd - JD_J2000) / 36525.0;
+
+  // Geometric mean longitude of the Sun L0 (degrees) — Meeus Eq. 25.2
+  const meanSolarLongitudeDeg = normalizeDeg(280.46646 + T * (36000.76983 + T * 0.0003032));
+
+  // Mean anomaly of the Earth M (degrees) — Meeus Eq. 25.3
+  const meanAnomalyDeg = normalizeDeg(357.52911 + T * (35999.05029 - T * 0.0001537));
   const meanAnomalyRad = meanAnomalyDeg * DEG2RAD;
 
-  // Solve Kepler's equation for eccentric anomaly E
+  // True secular eccentricity of Earth's orbit e(T) — Meeus Eq. 25.4 (~0.016700 in 2026)
+  const eccentricity = eccentricityOverride ?? (0.016708634 - T * (0.000042037 + 0.0000001267 * T));
+
+  // Solve Kepler's equation M = E - e*sin(E) exactly for eccentric anomaly E
   const E = solveKepler(meanAnomalyRad, eccentricity);
 
-  // True anomaly ν
+  // True anomaly ν from exact eccentric anomaly E
   const sinNu = (Math.sqrt(1 - eccentricity * eccentricity) * Math.sin(E)) / (1 - eccentricity * Math.cos(E));
   const cosNu = (Math.cos(E) - eccentricity) / (1 - eccentricity * Math.cos(E));
   const trueAnomalyDeg = normalizeDeg(Math.atan2(sinNu, cosNu) * RAD2DEG);
 
-  // Apparent solar ecliptic longitude λ☉ (0° = March Equinox, 90° = June Solstice)
-  const solarLongitudeDeg = normalizeDeg(SOLAR_LONGITUDE_AT_PERIHELION_DEG + trueAnomalyDeg);
+  // Equation of the center C = ν - M (wrapped to [-180, 180])
+  let eqOfCenterDeg = trueAnomalyDeg - meanAnomalyDeg;
+  while (eqOfCenterDeg > 180) eqOfCenterDeg -= 360;
+  while (eqOfCenterDeg < -180) eqOfCenterDeg += 360;
+
+  // Apparent ecliptic longitude of the Sun λ☉ (including nutation/aberration correction)
+  const omegaRad = (125.04 - 1934.136 * T) * DEG2RAD;
+  const solarLongitudeDeg = normalizeDeg(meanSolarLongitudeDeg + eqOfCenterDeg - 0.00569 - 0.00478 * Math.sin(omegaRad));
   const lambdaRad = solarLongitudeDeg * DEG2RAD;
 
-  // Mean solar longitude (for Equation of Time)
-  const meanSolarLongitudeDeg = normalizeDeg(SOLAR_LONGITUDE_AT_PERIHELION_DEG + meanAnomalyDeg);
-
-  // Earth-Sun distance r (AU) and orbital velocity (vis-viva equation)
+  // Exact Earth-Sun distance r (AU) from Kepler's orbit — Meeus Eq. 25.5
   const distanceAU = EARTH_SEMI_MAJOR_AXIS_AU * (1 - eccentricity * Math.cos(E));
   const distanceMillionKm = distanceAU * AU_IN_MILLION_KM;
+  const distanceKm = distanceMillionKm * 1e6;
+  const distanceInEarthDiameters = distanceKm / (EARTH_RADIUS_KM * 2);
+  const distanceInSunDiameters = distanceKm / (SUN_RADIUS_KM * 2);
+  const lightTravelSeconds = distanceKm / SPEED_OF_LIGHT_KM_S;
+  const solarAngularDiameterDeg = 2 * Math.asin(Math.min(1, SUN_RADIUS_KM / distanceKm)) * RAD2DEG;
   // Standard gravitational parameter GM_sun / (1 AU) gives v_circ ≈ 29.7847 km/s
   const orbitalSpeedKmS = 29.7847 * Math.sqrt(2 / distanceAU - 1 / EARTH_SEMI_MAJOR_AXIS_AU);
+  // Geocentric Moon sidereal longitude from J2000 epoch (Meeus Ch. 47 mean longitude)
+  const moonOrbitAngleRad = normalizeDeg(218.3164477 + 481267.88123421 * T) * DEG2RAD;
 
   // Obliquity ε
   const epsRad = obliquityDeg * DEG2RAD;
@@ -279,7 +319,12 @@ export function computeOrbitalState(
     equationOfTimeMin,
     distanceAU,
     distanceMillionKm,
+    distanceInEarthDiameters,
+    distanceInSunDiameters,
+    lightTravelSeconds,
+    solarAngularDiameterDeg,
     orbitalSpeedKmS,
+    moonOrbitAngleRad,
     subsolarLatDeg,
     subsolarLonDeg,
     earthPositionAU,
@@ -612,6 +657,8 @@ export function computeAnnualProfile(
       noonAltitudeDeg: sum.solarNoonAltitudeDeg,
       declinationDeg: orb.solarDeclinationDeg,
       distanceAU: orb.distanceAU,
+      distanceMillionKm: orb.distanceMillionKm,
+      orbitalSpeedKmS: orb.orbitalSpeedKmS,
     });
   }
   return result;
@@ -708,6 +755,13 @@ export function formatDurationHM(hours: number): string {
   const mm = totalMin % 60;
   if (hh === 24) return '24h 00m';
   return `${hh}h ${String(mm).padStart(2, '0')}m`;
+}
+
+export function formatLightTime(seconds: number): string {
+  const totalSec = Math.round(seconds);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}m ${String(secs).padStart(2, '0')}s`;
 }
 
 export function formatLatLon(lat: number, lon: number): string {

@@ -16,25 +16,36 @@ import {
 } from './engine';
 
 describe('Solis Astronomical Physics Engine', () => {
-  it('computes accurate solar declination on solstices and equinoxes', () => {
-    const marEq = computeOrbitalState(MARCH_EQUINOX_DOY, 12);
-    const junSol = computeOrbitalState(JUNE_SOLSTICE_DOY, 12);
-    const sepEq = computeOrbitalState(SEPTEMBER_EQUINOX_DOY, 12);
-    const decSol = computeOrbitalState(DECEMBER_SOLSTICE_DOY, 12);
+  it('computes accurate solar declination and exact 2026 solstice/equinox dates via Meeus ephemeris', () => {
+    const marEq = computeOrbitalState(MARCH_EQUINOX_DOY, 14.77);
+    const junSol = computeOrbitalState(JUNE_SOLSTICE_DOY, 8.4);
+    const sepEq = computeOrbitalState(SEPTEMBER_EQUINOX_DOY, 0.1);
+    const decSol = computeOrbitalState(DECEMBER_SOLSTICE_DOY, 20.8);
 
-    expect(Math.abs(marEq.solarDeclinationDeg)).toBeLessThan(0.5);
+    expect(Math.abs(marEq.solarDeclinationDeg)).toBeLessThan(0.15);
     expect(junSol.solarDeclinationDeg).toBeCloseTo(23.44, 1);
-    expect(Math.abs(sepEq.solarDeclinationDeg)).toBeLessThan(0.5);
+    expect(Math.abs(sepEq.solarDeclinationDeg)).toBeLessThan(0.15);
     expect(decSol.solarDeclinationDeg).toBeCloseTo(-23.44, 1);
   });
 
-  it('places perihelion near Jan 3 (~0.983 AU) and aphelion near Jul 4 (~1.017 AU)', () => {
-    const peri = computeOrbitalState(PERIHELION_DOY, 12);
-    const aph = computeOrbitalState(APHELION_DOY, 12);
+  it('places perihelion near Jan 3 (~147.10M km / 0.9833 AU) and aphelion near Jul 4 (~152.10M km / 1.0167 AU)', () => {
+    const peri = computeOrbitalState(PERIHELION_DOY, 17.25);
+    const aph = computeOrbitalState(APHELION_DOY, 19.9);
+    const marEq = computeOrbitalState(MARCH_EQUINOX_DOY, 14.75);
 
     expect(peri.distanceAU).toBeCloseTo(0.9833, 3);
+    expect(peri.distanceMillionKm).toBeCloseTo(147.1, 1);
     expect(aph.distanceAU).toBeCloseTo(1.0167, 3);
-    expect(peri.orbitalSpeedKmS).toBeGreaterThan(aph.orbitalSpeedKmS);
+    expect(aph.distanceMillionKm).toBeCloseTo(152.1, 1);
+    expect(marEq.distanceAU).toBeCloseTo(0.996, 2);
+    expect(peri.orbitalSpeedKmS).toBeCloseTo(30.29, 1);
+    expect(aph.orbitalSpeedKmS).toBeCloseTo(29.29, 1);
+    expect(peri.lightTravelSeconds).toBeCloseTo(490.7, 0);
+    expect(aph.lightTravelSeconds).toBeCloseTo(507.3, 0);
+    expect(peri.solarAngularDiameterDeg).toBeCloseTo(0.542, 2);
+    expect(aph.solarAngularDiameterDeg).toBeCloseTo(0.524, 2);
+    expect(peri.distanceInSunDiameters).toBeCloseTo(105.6, 0);
+    expect(aph.distanceInSunDiameters).toBeCloseTo(109.2, 0);
   });
 
   it('aligns 3D world-space observer zenith dot Sun direction identically with analytical solar elevation', () => {

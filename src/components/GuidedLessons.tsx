@@ -6,7 +6,7 @@ import {
   MARCH_EQUINOX_DOY,
   PERIHELION_DOY,
 } from '../astronomy/engine';
-import type { SpaceCameraMode } from '../three/SpaceSceneController';
+import type { SpaceCameraMode, SpaceScaleMode } from '../three/SpaceSceneController';
 
 export interface LessonStep {
   id: string;
@@ -23,6 +23,7 @@ export interface LessonStep {
     locationName?: string;
     locationRegion?: string;
     cameraMode: SpaceCameraMode;
+    scaleMode?: SpaceScaleMode;
     viewMode: 'split' | 'space' | 'sky';
     obliquityDeg?: number;
     playing?: boolean;
@@ -46,6 +47,7 @@ export const GUIDED_LESSONS: LessonStep[] = [
       dayOfYear: MARCH_EQUINOX_DOY,
       utcHours: 12,
       cameraMode: 'orbit',
+      scaleMode: 'diagram',
       viewMode: 'split',
       obliquityDeg: EARTH_DEFAULT_OBLIQUITY_DEG,
       playing: true,
@@ -154,22 +156,23 @@ export const GUIDED_LESSONS: LessonStep[] = [
   },
   {
     id: 'distance-myth',
-    title: '6. Busting the Distance Myth',
-    tag: 'Jan 3 · Perihelion (Closest!)',
-    body: 'Many people assume summer happens when Earth is closer to the Sun. Look at the date: January 3 is Perihelion—Earth is actually 5 million km CLOSER to the Sun during Northern Hemisphere Winter!',
-    takeaway: 'Earth’s orbit is nearly circular (eccentricity 0.0167, exaggerated here for visibility). That ±1.7% distance shift changes sunlight by ~6.7%, completely outweighed by axial tilt’s huge angle & day-length swing.',
-    experiment: 'Notice Earth also speeds up slightly at Perihelion (30.29 km/s vs 29.29 km/s at Aphelion) by Kepler’s Second Law!',
+    title: '6. True Cosmic Scale & Distance Myth',
+    tag: 'Jan 3 · Perihelion (147.1M km)',
+    body: 'In True 1:1 Scale, the Sun is 109× wider than Earth yet sits 149.6 million km (107 Sun widths!) away—light takes 8m 20s to cross the gap. Notice the pink apsidal line: January 3 is Perihelion, 5 million km CLOSER than July!',
+    takeaway: 'Earth’s true eccentricity (0.0167) is nearly circular, shifting the Sun 2.5M km off-center. That tiny distance swing is vastly outweighed by axial tilt’s dramatic sunlight-angle and day-length changes.',
+    experiment: 'Click “Earth → Sun” above to look straight across 147M km at the real 0.54° Sun, or “Earth + Moon” to see our Moon 384,400 km away!',
     setup: {
       dayOfYear: PERIHELION_DOY,
       utcHours: 12.0,
       cameraMode: 'orbit',
+      scaleMode: 'true',
       viewMode: 'split',
       obliquityDeg: EARTH_DEFAULT_OBLIQUITY_DEG,
       playing: false,
       showAxis: true,
       showLatCircles: true,
       showSunRays: true,
-      exaggerateEccentricity: true,
+      exaggerateEccentricity: false,
     },
   },
   {

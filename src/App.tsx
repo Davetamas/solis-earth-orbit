@@ -21,6 +21,7 @@ import {
   formatDurationHM,
   formatHoursHHMM,
   formatLatLon,
+  formatLightTime,
   normalizeHours,
 } from './astronomy/engine';
 import { PRESET_LOCATIONS, describeCoordinates } from './astronomy/locations';
@@ -34,6 +35,7 @@ import { SkyDomeController, type SkyDomeOptions } from './three/SkyDomeControlle
 import {
   SpaceSceneController,
   type SpaceCameraMode,
+  type SpaceScaleMode,
   type SpaceVisualOptions,
 } from './three/SpaceSceneController';
 
@@ -71,6 +73,7 @@ export function App() {
   // View & UI panel state
   const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [cameraMode, setCameraMode] = useState<SpaceCameraMode>('earth');
+  const [scaleMode, setScaleMode] = useState<SpaceScaleMode>('true');
   const [locationOpen, setLocationOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [lessonIndex, setLessonIndex] = useState<number | null>(null);
@@ -143,7 +146,7 @@ export function App() {
     const el = spaceContainerRef.current;
     if (!el) return;
     const initialOrb = computeOrbitalState(JUNE_SOLSTICE_DOY, 9.5, EARTH_DEFAULT_OBLIQUITY_DEG);
-    const ctrl = new SpaceSceneController(el, initialOrb, {
+    const ctrl = new SpaceSceneController(el, initialOrb, 'true', {
       onPickLocation: (lat, lon) => handlePickLocation(lat, lon),
       onHoverCoords: (coords) => setHoverCoords(coords),
     });
@@ -259,6 +262,10 @@ export function App() {
         setObliquityDeg(s.obliquityDeg);
       }
       setViewMode(s.viewMode);
+      if (s.scaleMode) {
+        setScaleMode(s.scaleMode);
+        spaceCtrlRef.current?.setScaleMode(s.scaleMode);
+      }
       setCameraMode(s.cameraMode);
       spaceCtrlRef.current?.setCameraMode(s.cameraMode);
 
@@ -287,6 +294,11 @@ export function App() {
   const handleCameraModeChange = useCallback((mode: SpaceCameraMode) => {
     setCameraMode(mode);
     spaceCtrlRef.current?.setCameraMode(mode);
+  }, []);
+
+  const handleScaleModeChange = useCallback((mode: SpaceScaleMode) => {
+    setScaleMode(mode);
+    spaceCtrlRef.current?.setScaleMode(mode);
   }, []);
 
   const handleJumpToday = useCallback(() => {
@@ -429,12 +441,14 @@ export function App() {
         >
           <div ref={spaceContainerRef} className="webgl-mount" />
 
-          {/* Space Camera Preset Pills */}
+          {/* Space Camera Preset Pills + Scale Mode Toggle */}
           <div className="pane-top-overlay">
             <div className="camera-pills" role="group" aria-label="Space camera viewpoints">
               {(
                 [
                   { id: 'orbit', label: 'Full Orbit' },
+                  { id: 'earth-moon', label: 'Earth + Moon' },
+                  { id: 'sun-view', label: 'Earth → Sun' },
                   { id: 'earth', label: 'Earth Focus' },
                   { id: 'tilt', label: 'Side Tilt' },
                   { id: 'north-pole', label: 'North Pole' },
@@ -450,6 +464,27 @@ export function App() {
                   {c.label}
                 </button>
               ))}
+            </div>
+
+            <div className="scale-toggle" role="group" aria-label="3D Space Scale Mode">
+              <button
+                type="button"
+                className={`scale-btn ${scaleMode === 'true' ? 'is-active' : ''}`}
+                aria-pressed={scaleMode === 'true'}
+                title="Exact 1:1 ratios: Sun is 109× wider than Earth and 23,481 Earth radii away"
+                onClick={() => handleScaleModeChange('true')}
+              >
+                True 1:1
+              </button>
+              <button
+                type="button"
+                className={`scale-btn ${scaleMode === 'diagram' ? 'is-active' : ''}`}
+                aria-pressed={scaleMode === 'diagram'}
+                title="Enlarged textbook diagram proportions so Earth and Sun are both large together"
+                onClick={() => handleScaleModeChange('diagram')}
+              >
+                Diagram
+              </button>
             </div>
           </div>
 
@@ -471,11 +506,28 @@ export function App() {
             <div className="hud-stat">
               <span className="hud-label">Sun Distance · Speed</span>
               <span className="hud-value mono-val">
-                {orbital.distanceMillionKm.toFixed(1)}M km · {orbital.orbitalSpeedKmS.toFixed(2)} km/s
+                {orbital.distanceMillionKm.toFixed(1)}M km ({orbital.distanceAU.toFixed(3)} AU) ·{' '}
+                {orbital.orbitalSpeedKmS.toFixed(2)} km/s
+              </span>
+            </div>
+            <div className="hud-stat">
+              <span className="hud-label">Light Time · Apparent Sun</span>
+              <span className="hud-value mono-val">
+                {formatLightTime(orbital.lightTravelSeconds)} · {orbital.solarAngularDiameterDeg.toFixed(2)}° wide
               </span>
             </div>
             <div className="hud-scale-note">
-              Click anywhere on Earth to move spot · Observatory scale (angles 100% true)
+              {scaleMode === 'true' ? (
+                <>
+                  <strong>True 1:1 Scale</strong> · {Math.round(orbital.distanceInSunDiameters)} Sun widths (
+                  {Math.round(orbital.distanceInEarthDiameters).toLocaleString()} Earth widths) · Click Earth to move spot
+                </>
+              ) : (
+                <>
+                  <strong>Diagram Scale</strong> (bodies enlarged for visibility · real gap is{' '}
+                  {Math.round(orbital.distanceInSunDiameters)} Sun widths · angles 100% true)
+                </>
+              )}
             </div>
           </div>
 

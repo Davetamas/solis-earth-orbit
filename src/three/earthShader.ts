@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /**
- * Custom physically-inspired GLSL material for Earth:
+ * Custom physically-inspired GLSL material for Earth (logarithmic-depth-buffer compatible):
  * - Parallel-ray solar lighting (true 50/50 terminator accuracy regardless of visual scale)
  * - Warm copper-amber twilight terminator scattering band
  * - Glistening Blinn-Phong ocean specular highlight
@@ -22,6 +22,9 @@ export function createEarthShaderMaterial(
       uShowNightLights: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+
       varying vec2 vUv;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
@@ -32,9 +35,12 @@ export function createEarthShaderMaterial(
         vWorldPos = worldPos.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * viewMatrix * worldPos;
+        #include <logdepthbuf_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
+      #include <logdepthbuf_pars_fragment>
+
       uniform sampler2D uDayMap;
       uniform sampler2D uNightMap;
       uniform sampler2D uSpecMap;
@@ -59,7 +65,6 @@ export function createEarthShaderMaterial(
         // Smooth day/night transition across astronomical twilight (~-10° to +8°)
         float dayFactor = smoothstep(-0.14, 0.14, ndotl);
         float diffuse = max(ndotl, 0.0);
-        // Slightly lifted mid-tones so high-latitude day regions stay readable and luminous
         float litCurve = pow(diffuse, 0.82);
 
         // Day hemisphere color
@@ -86,6 +91,7 @@ export function createEarthShaderMaterial(
 
         vec3 color = mix(nightColor, dayColor, dayFactor) + twilightGlow + atmoRim;
         gl_FragColor = vec4(color, 1.0);
+        #include <logdepthbuf_fragment>
       }
     `,
   });
@@ -104,6 +110,9 @@ export function createCloudsShaderMaterial(cloudsMap: THREE.Texture): THREE.Shad
     transparent: true,
     depthWrite: false,
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+
       varying vec2 vUv;
       varying vec3 vWorldNormal;
 
@@ -111,9 +120,12 @@ export function createCloudsShaderMaterial(cloudsMap: THREE.Texture): THREE.Shad
         vUv = uv;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
+      #include <logdepthbuf_pars_fragment>
+
       uniform sampler2D uCloudsMap;
       uniform vec3 uSunDir;
       uniform float uOpacity;
@@ -132,6 +144,7 @@ export function createCloudsShaderMaterial(cloudsMap: THREE.Texture): THREE.Shad
 
         float alpha = tex.a * uOpacity * mix(0.22, 1.0, dayLit);
         gl_FragColor = vec4(cloudColor, alpha);
+        #include <logdepthbuf_fragment>
       }
     `,
   });
@@ -150,6 +163,9 @@ export function createAtmosphereShaderMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
 
@@ -158,9 +174,12 @@ export function createAtmosphereShaderMaterial(): THREE.ShaderMaterial {
         vWorldPos = worldPos.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * viewMatrix * worldPos;
+        #include <logdepthbuf_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
+      #include <logdepthbuf_pars_fragment>
+
       uniform vec3 uSunDir;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
@@ -170,7 +189,6 @@ export function createAtmosphereShaderMaterial(): THREE.ShaderMaterial {
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 L = normalize(uSunDir);
 
-        // BackSide normal faces outward; near silhouette dot(N, -V) approaches 0
         float rim = pow(clamp(0.68 - dot(N, -V), 0.0, 1.0), 3.2);
         float sunSide = smoothstep(-0.35, 0.45, dot(N, L));
         float dusk = exp(-pow((dot(N, L) + 0.05) / 0.24, 2.0));
@@ -180,6 +198,74 @@ export function createAtmosphereShaderMaterial(): THREE.ShaderMaterial {
         vec3 glowColor = mix(dayBlue, duskOrange, dusk * 0.42) * (0.12 + 0.92 * sunSide);
 
         gl_FragColor = vec4(glowColor, rim * (0.25 + 0.75 * sunSide));
+        #include <logdepthbuf_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Procedural cratered lunar regolith shader lit by the Sun (shows real lunar phases!).
+ */
+export function createMoonShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+    },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+
+      varying vec3 vLocalPos;
+      varying vec3 vWorldNormal;
+
+      void main() {
+        vLocalPos = normalize(position);
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <logdepthbuf_pars_fragment>
+
+      uniform vec3 uSunDir;
+      varying vec3 vLocalPos;
+      varying vec3 vWorldNormal;
+
+      float hash3(vec3 p) {
+        p = fract(p * 0.3183099 + 0.1);
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      float noise3(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
+              mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+          mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
+              mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y), f.z
+        );
+      }
+
+      void main() {
+        vec3 p = vLocalPos;
+        float maria = noise3(p * 3.2) * 0.6 + noise3(p * 7.5) * 0.4;
+        float craters = noise3(p * 24.0);
+        vec3 highland = vec3(0.76, 0.75, 0.72);
+        vec3 mare = vec3(0.42, 0.43, 0.46);
+        vec3 albedo = mix(mare, highland, smoothstep(0.36, 0.64, maria));
+        albedo *= 0.86 + 0.24 * craters;
+
+        float ndotl = dot(normalize(vWorldNormal), normalize(uSunDir));
+        float lit = smoothstep(-0.04, 0.04, ndotl) * pow(max(ndotl, 0.0), 0.72);
+        vec3 col = albedo * (0.045 + 1.02 * lit);
+
+        gl_FragColor = vec4(col, 1.0);
+        #include <logdepthbuf_fragment>
       }
     `,
   });
@@ -194,6 +280,9 @@ export function createSunShaderMaterial(): THREE.ShaderMaterial {
       uTime: { value: 0 },
     },
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+
       varying vec3 vPos;
       varying vec3 vNormal;
       varying vec3 vWorldPos;
@@ -204,9 +293,12 @@ export function createSunShaderMaterial(): THREE.ShaderMaterial {
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
+        #include <logdepthbuf_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
+      #include <logdepthbuf_pars_fragment>
+
       uniform float uTime;
       varying vec3 vPos;
       varying vec3 vNormal;
@@ -260,6 +352,7 @@ export function createSunShaderMaterial(): THREE.ShaderMaterial {
         col *= (0.72 + 0.48 * limbDark);
 
         gl_FragColor = vec4(col, 1.0);
+        #include <logdepthbuf_fragment>
       }
     `,
   });
@@ -285,6 +378,65 @@ export function createSunCoronaTexture(): THREE.CanvasTexture {
 
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Crisp screen-space beacon reticle texture for locating Earth & Moon across 150M km of True 1:1 Scale space.
+ */
+export function createReticleTexture(colorHex: string, label: string): THREE.CanvasTexture {
+  const w = 256;
+  const h = 112;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  const cx = w / 2;
+  const cy = 64;
+
+  // Pulsing crosshair ring around body center
+  ctx.strokeStyle = colorHex;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner bright dot
+  ctx.fillStyle = colorHex;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Corner reticle ticks
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 24, cy + Math.sin(a) * 24);
+    ctx.lineTo(cx + Math.cos(a) * 32, cy + Math.sin(a) * 32);
+    ctx.stroke();
+  }
+
+  // Label pill right above ring
+  ctx.font = '600 22px "Space Grotesk", Inter, sans-serif';
+  const metrics = ctx.measureText(label);
+  const pillW = metrics.width + 24;
+  ctx.fillStyle = 'rgba(5, 10, 22, 0.85)';
+  ctx.strokeStyle = colorHex;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(cx - pillW / 2, 4, pillW, 30, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, cx, 19);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

@@ -4,6 +4,9 @@ An interactive, astronomically accurate 3D web observatory built with **React 19
 
 ## What You Can Explore
 
+- **True 1:1 Astronomical Scale & Diagram Scale**:
+  - Toggle seamlessly between **True 1:1 Scale** (`1 unit = 6,371 km` — exact `109.3×` Sun-to-Earth size ratio, `23,481` Earth radii to the Sun, `0.53°` apparent Sun width, `8m 20s` light travel time, Earth's Moon at its real `384,400 km` orbit, Mercury/Venus/Mars inner solar system rings, and the `2.5M km` Perihelion–Aphelion focal offset) and **Diagram Scale** (enlarged textbook proportions) using a logarithmic depth buffer and Powers-of-Ten camera fly-ins.
+  - Dedicated **`Earth + Moon`** and **`Earth → Sun`** camera presets let you experience the real 384,400 km Earth–Moon separation and look past Earth's sunrise limb across 150 million km at the true `0.53°` solar disc.
 - **Synchronized Split Observatory**: Watch Earth orbit and spin in 3D space side-by-side with a real-time 3D **Local Sky Dome & Sundial** from any spot on Earth.
 - **Pick Any Spot on Earth**:
   - Click directly anywhere on the 3D Earth globe (raycast to exact Latitude & Longitude).
