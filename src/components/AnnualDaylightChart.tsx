@@ -146,12 +146,12 @@ export function AnnualDaylightChart({ latitude, longitude, obliquityDeg, dayOfYe
       >
         <defs>
           <linearGradient id="dayCurveFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#fbbf24" stopOpacity="0.42" />
-            <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.04" />
+            <stop offset="0%" stopColor="#f5a623" stopOpacity="0.34" />
+            <stop offset="100%" stopColor="#f5a623" stopOpacity="0.02" />
           </linearGradient>
           <linearGradient id="distCurveFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#a78bfa" stopOpacity="0.38" />
-            <stop offset="100%" stopColor="#f472b6" stopOpacity="0.06" />
+            <stop offset="0%" stopColor="#e4e4e7" stopOpacity="0.26" />
+            <stop offset="100%" stopColor="#e4e4e7" stopOpacity="0.02" />
           </linearGradient>
         </defs>
 
@@ -164,7 +164,7 @@ export function AnnualDaylightChart({ latitude, longitude, obliquityDeg, dayOfYe
                   y1={yOfHours(hr)}
                   x2={W - padR}
                   y2={yOfHours(hr)}
-                  stroke={hr === 12 ? 'rgba(52, 211, 153, 0.35)' : 'rgba(148, 163, 184, 0.16)'}
+                  stroke={hr === 12 ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.08)'}
                   strokeDasharray={hr === 12 ? '3 3' : undefined}
                   strokeWidth="1"
                 />
@@ -172,9 +172,9 @@ export function AnnualDaylightChart({ latitude, longitude, obliquityDeg, dayOfYe
                   x={padL - 4}
                   y={yOfHours(hr) + 3}
                   textAnchor="end"
-                  fill="#94a3b8"
+                  fill="#71717a"
                   fontSize="8.2"
-                  fontFamily="JetBrains Mono, monospace"
+                  fontFamily="SF Mono, JetBrains Mono, monospace"
                 >
                   {hr}h
                 </text>
@@ -188,13 +188,13 @@ export function AnnualDaylightChart({ latitude, longitude, obliquityDeg, dayOfYe
                 y1={padT}
                 x2={xOfDay(d)}
                 y2={padT + plotH}
-                stroke="rgba(148, 163, 184, 0.14)"
+                stroke="rgba(255, 255, 255, 0.07)"
                 strokeWidth="1"
               />
             ))}
 
             <path d={dayAreaPath} fill="url(#dayCurveFill)" />
-            <path d={dayLinePath} fill="none" stroke="#fbbf24" strokeWidth="1.8" strokeLinejoin="round" />
+            <path d={dayLinePath} fill="none" stroke="#f5a623" strokeWidth="1.7" strokeLinejoin="round" />
           </>
         ) : (
           <>
@@ -205,7 +205,7 @@ export function AnnualDaylightChart({ latitude, longitude, obliquityDeg, dayOfYe
                   y1={yOfDist(mkm)}
                   x2={W - padR}
                   y2={yOfDist(mkm)}
-                  stroke={mkm === 149.6 ? 'rgba(56, 189, 248, 0.35)' : 'rgba(148, 163, 184, 0.16)'}
+                  stroke={mkm === 149.6 ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.08)'}
                   strokeDasharray={mkm === 149.6 ? '3 3' : undefined}
                   strokeWidth="1"
                 />
@@ -213,9 +213,9 @@ export function AnnualDaylightChart({ latitude, longitude, obliquityDeg, dayOfYe
                   x={padL - 3}
                   y={yOfDist(mkm) + 3}
                   textAnchor="end"
-                  fill="#94a3b8"
+                  fill="#71717a"
                   fontSize="7.6"
-                  fontFamily="JetBrains Mono, monospace"
+                  fontFamily="SF Mono, JetBrains Mono, monospace"
                 >
                   {mkm === 149.6 ? '1AU' : `${mkm}M`}
                 </text>
@@ -223,17 +223,17 @@ export function AnnualDaylightChart({ latitude, longitude, obliquityDeg, dayOfYe
             ))}
 
             {/* Perihelion & Aphelion callout markers */}
-            <circle cx={xOfDay(PERIHELION_DOY)} cy={yOfDist(147.1)} r="2.6" fill="#f472b6" />
-            <circle cx={xOfDay(APHELION_DOY)} cy={yOfDist(152.1)} r="2.6" fill="#a78bfa" />
+            <circle cx={xOfDay(PERIHELION_DOY)} cy={yOfDist(147.1)} r="2.6" fill="#f5a623" />
+            <circle cx={xOfDay(APHELION_DOY)} cy={yOfDist(152.1)} r="2.6" fill="#a1a1aa" />
 
             <path d={distAreaPath} fill="url(#distCurveFill)" />
-            <path d={distLinePath} fill="none" stroke="#c084fc" strokeWidth="1.8" strokeLinejoin="round" />
+            <path d={distLinePath} fill="none" stroke="#d4d4d8" strokeWidth="1.7" strokeLinejoin="round" />
           </>
         )}
 
         {/* Current day playhead */}
-        <line x1={currentX} y1={padT - 2} x2={currentX} y2={padT + plotH + 2} stroke="#38bdf8" strokeWidth="1.6" />
-        <circle cx={currentX} cy={padT + 2} r="3" fill="#38bdf8" />
+        <line x1={currentX} y1={padT - 2} x2={currentX} y2={padT + plotH + 2} stroke="#f5f5f7" strokeWidth="1.4" />
+        <circle cx={currentX} cy={padT + 2} r="2.8" fill="#f5f5f7" />
 
         {MONTH_TICKS.map((m) => (
           <text
@@ -241,9 +241,9 @@ export function AnnualDaylightChart({ latitude, longitude, obliquityDeg, dayOfYe
             x={xOfDay(m.doy)}
             y={H - 4}
             textAnchor="middle"
-            fill="#94a3b8"
+            fill="#71717a"
             fontSize="8.5"
-            fontFamily="JetBrains Mono, monospace"
+            fontFamily="SF Mono, JetBrains Mono, monospace"
           >
             {m.label}
           </text>

@@ -35,12 +35,12 @@ interface Props {
 }
 
 const PHASE_COLORS: Record<TwilightPhase, string> = {
-  daylight: '#f59e0b',
-  'golden-hour': '#fb7185',
-  'civil-twilight': '#6366f1',
-  'nautical-twilight': '#312e81',
-  'astronomical-twilight': '#172554',
-  night: '#090f24',
+  daylight: '#d9922b',
+  'golden-hour': '#b5674c',
+  'civil-twilight': '#524952',
+  'nautical-twilight': '#2c2c33',
+  'astronomical-twilight': '#1c1c21',
+  night: '#121215',
 };
 
 export function TimeDeck({

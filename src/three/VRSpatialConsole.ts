@@ -79,12 +79,12 @@ const PANEL_WIDTH_M = 1.12;
 const PANEL_HEIGHT_M = PANEL_WIDTH_M * (CANVAS_H / CANVAS_W);
 
 const PHASE_COLORS: Record<TwilightPhase, string> = {
-  daylight: '#f59e0b',
-  'golden-hour': '#fb7185',
-  'civil-twilight': '#6366f1',
-  'nautical-twilight': '#312e81',
-  'astronomical-twilight': '#172554',
-  night: '#090f24',
+  daylight: '#d9922b',
+  'golden-hour': '#b5674c',
+  'civil-twilight': '#524952',
+  'nautical-twilight': '#2c2c33',
+  'astronomical-twilight': '#1c1c21',
+  night: '#121215',
 };
 
 /**
@@ -130,9 +130,9 @@ export class VRSpatialConsole {
     this.hitMesh = new THREE.Mesh(geom, mat);
     this.group.add(this.hitMesh);
 
-    // Subtle spatial bezel border around console
-    const bw = PANEL_WIDTH_M / 2 + 0.012;
-    const bh = PANEL_HEIGHT_M / 2 + 0.012;
+    // Subtle visionOS neutral silver bezel hairline around console
+    const bw = PANEL_WIDTH_M / 2 + 0.01;
+    const bh = PANEL_HEIGHT_M / 2 + 0.01;
     const borderPts = [
       new THREE.Vector3(-bw, -bh, -0.002),
       new THREE.Vector3(bw, -bh, -0.002),
@@ -143,7 +143,7 @@ export class VRSpatialConsole {
     this.group.add(
       new THREE.Line(
         new THREE.BufferGeometry().setFromPoints(borderPts),
-        new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 }),
+        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16 }),
       ),
     );
   }
@@ -254,12 +254,12 @@ export class VRSpatialConsole {
 
     ctx.clearRect(0, 0, W, H);
 
-    // Translucent dark obsidian glass card
-    ctx.fillStyle = 'rgba(7, 13, 28, 0.90)';
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
-    ctx.lineWidth = 3;
+    // Apple visionOS translucent obsidian neutral glass card
+    ctx.fillStyle = 'rgba(15, 15, 18, 0.92)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(6, 6, W - 12, H - 12, 26);
+    ctx.roundRect(6, 6, W - 12, H - 12, 30);
     ctx.fill();
     ctx.stroke();
 
@@ -272,40 +272,43 @@ export class VRSpatialConsole {
           ? 'Polar Night (0h)'
           : `Rise ${formatHoursHHMM((snap.summary.sunriseUtcHours ?? 0) + snap.tzInfo.offsetHours)} · Set ${formatHoursHHMM((snap.summary.sunsetUtcHours ?? 0) + snap.tzInfo.offsetHours)}`;
 
-    ctx.fillStyle = 'rgba(15, 25, 48, 0.88)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(24, 22, W - 48, 108, 16);
+    ctx.roundRect(24, 22, W - 48, 108, 18);
     ctx.fill();
+    ctx.stroke();
 
     // Brand + Active City
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = '700 20px "Space Grotesk", Inter, sans-serif';
-    ctx.fillText('SOLIS VR OBSERVATORY', 44, 48);
+    ctx.fillStyle = '#a1a1aa';
+    ctx.font = '600 17px -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif';
+    ctx.fillText('SOLIS OBSERVATORY · VR', 44, 48);
 
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '700 30px "Space Grotesk", Inter, sans-serif';
-    ctx.fillText(`${snap.locationName}`, 44, 84);
+    ctx.fillStyle = '#f5f5f7';
+    ctx.font = '600 30px -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, sans-serif';
+    ctx.fillText(`${snap.locationName}`, 44, 83);
 
     const seasonRaw = snap.latitude >= 0 ? snap.orbital.northSeasonLabel : snap.orbital.southSeasonLabel;
     const seasonShort = seasonRaw.replace(/\s*\([^)]*\)/, '');
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 16px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#71717a';
+    ctx.font = '500 16px "SF Mono", "JetBrains Mono", monospace';
     ctx.fillText(`${formatLatLon(snap.latitude, snap.longitude)} · ${seasonShort}`, 44, 113);
 
     // Right side of header: Date, Local Time, Sunrise/Sunset, Altitude
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#fbbf24';
-    ctx.font = '700 28px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#f5f5f7';
+    ctx.font = '600 27px "SF Mono", "JetBrains Mono", monospace';
     ctx.fillText(`${dateInfo.label}  ·  ${formatHoursHHMM(localClock)} ${snap.tzInfo.label}`, W - 44, 54);
 
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = '500 18px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#a1a1aa';
+    ctx.font = '500 18px "SF Mono", "JetBrains Mono", monospace';
     ctx.fillText(`${riseStr}  ·  Day ${formatDurationHM(snap.summary.daylightHours)}`, W - 44, 86);
 
-    ctx.fillStyle = '#34d399';
-    ctx.font = '500 16px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#f5a623';
+    ctx.font = '500 16px "SF Mono", "JetBrains Mono", monospace';
     ctx.fillText(
       `Alt ${snap.local.altitudeDeg >= 0 ? '+' : ''}${snap.local.altitudeDeg.toFixed(1)}° · ${snap.orbital.distanceMillionKm.toFixed(1)}M km · ${snap.local.phaseLabel}`,
       W - 44,
@@ -477,25 +480,36 @@ export class VRSpatialConsole {
     ];
     this.layoutRow(r3Buttons, padX, r3Y, W - padX * 2, r3H, 10);
 
-    // Render all buttons
+    // Render all buttons with refined visionOS neutral frosted pills & inverted white active state
     for (const b of this.buttons) {
       const isHover = this.hoveredId === b.id;
-      const accent = b.accent ?? '#38bdf8';
+      const isExit = b.id === 'exit-vr';
 
-      ctx.fillStyle = b.active
-        ? 'rgba(14, 116, 144, 0.52)'
-        : isHover
-          ? 'rgba(30, 58, 95, 0.92)'
-          : 'rgba(16, 26, 48, 0.88)';
-      ctx.strokeStyle = b.active || isHover ? accent : 'rgba(148, 163, 184, 0.3)';
-      ctx.lineWidth = b.active || isHover ? 3 : 1.6;
+      if (b.active) {
+        ctx.fillStyle = '#ebebef';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+      } else if (isExit && isHover) {
+        ctx.fillStyle = 'rgba(248, 113, 113, 0.24)';
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
+        ctx.lineWidth = 1.8;
+      } else if (isHover) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+        ctx.lineWidth = 1.8;
+      } else {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.065)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
+        ctx.lineWidth = 1.2;
+      }
+
       ctx.beginPath();
-      ctx.roundRect(b.x, b.y, b.w, b.h, 12);
+      ctx.roundRect(b.x, b.y, b.w, b.h, 14);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = b.active || isHover ? '#ffffff' : '#e2e8f0';
-      ctx.font = '600 19px "Space Grotesk", Inter, sans-serif';
+      ctx.fillStyle = b.active ? '#050506' : isExit && isHover ? '#fecaca' : isHover ? '#ffffff' : '#e4e4e7';
+      ctx.font = `${b.active ? 700 : 500} 19px -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1);
@@ -504,23 +518,23 @@ export class VRSpatialConsole {
     // Row 4..6: Laser-Draggable Interactive Bars (Day of Year, Local Clock Time, Axial Tilt)
     const barX = 215;
     const barW = W - barX - 36;
-    const barH = 26;
+    const barH = 22;
 
     // 1) Day of Year Slider
     this.drawSliderRow(
       'day',
       `DAY · ${dateInfo.label}`,
       barX,
-      376,
+      378,
       barW,
       barH,
       (snap.dayOfYear - 1) / (DAYS_IN_YEAR - 1),
-      '#38bdf8',
+      '#f5f5f7',
       null,
       (t) => this.actions.setDayOfYear(1 + t * (DAYS_IN_YEAR - 1)),
     );
 
-    // 2) Local Clock Time Slider (painted with exact 24h daylight/twilight gradient!)
+    // 2) Local Clock Time Slider (painted with refined 24h daylight/twilight gradient)
     const timeGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
     for (const seg of snap.clockSegments) {
       const col = PHASE_COLORS[seg.phase];
@@ -531,11 +545,11 @@ export class VRSpatialConsole {
       'time',
       `TIME · ${formatHoursHHMM(localClock)}`,
       barX,
-      446,
+      448,
       barW,
       barH,
       localClock / 24,
-      '#fbbf24',
+      '#f5a623',
       timeGrad,
       (t) => this.actions.setLocalClockHour(t * 23.98),
     );
@@ -545,18 +559,18 @@ export class VRSpatialConsole {
       'tilt',
       `TILT · ${snap.obliquityDeg.toFixed(1)}°`,
       barX,
-      516,
+      518,
       barW,
       barH,
       Math.max(0, Math.min(1, snap.obliquityDeg / 60)),
-      '#34d399',
+      '#f5f5f7',
       null,
       (t) => this.actions.setObliquity(t * 60),
     );
 
     // Helpful VR interaction hint footer
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 16px Inter, system-ui, sans-serif';
+    ctx.fillStyle = '#71717a';
+    ctx.font = '500 15.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
       '1-Hand Trigger/Grip: Pan & Rotate  ·  2-Hand Grab: Scale  ·  A/X: Console  ·  B/Y: Reset  ·  Sticks: Move & Turn',
@@ -614,16 +628,16 @@ export class VRSpatialConsole {
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = isHover ? '#ffffff' : '#cbd5e1';
-    ctx.font = '600 19px "JetBrains Mono", monospace';
+    ctx.fillStyle = isHover ? '#ffffff' : '#a1a1aa';
+    ctx.font = '500 18px "SF Mono", "JetBrains Mono", monospace';
     ctx.fillText(label, 30, y + h / 2);
 
     // Track background
-    ctx.fillStyle = customGradient ?? 'rgba(30, 41, 59, 0.92)';
-    ctx.strokeStyle = isHover ? accent : 'rgba(148, 163, 184, 0.35)';
-    ctx.lineWidth = isHover ? 3 : 1.5;
+    ctx.fillStyle = customGradient ?? 'rgba(255, 255, 255, 0.10)';
+    ctx.strokeStyle = isHover ? 'rgba(255, 255, 255, 0.35)' : 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = isHover ? 2 : 1.2;
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 13);
+    ctx.roundRect(x, y, w, h, 11);
     ctx.fill();
     ctx.stroke();
 
@@ -631,20 +645,20 @@ export class VRSpatialConsole {
     if (!customGradient) {
       const fillW = Math.max(12, normVal * w);
       ctx.fillStyle = accent;
-      ctx.globalAlpha = 0.42;
+      ctx.globalAlpha = 0.35;
       ctx.beginPath();
-      ctx.roundRect(x, y, fillW, h, 13);
+      ctx.roundRect(x, y, fillW, h, 11);
       ctx.fill();
       ctx.globalAlpha = 1.0;
     }
 
-    // Thumb indicator
+    // Crisp iOS circular white thumb indicator
     const tx = x + Math.max(0, Math.min(1, normVal)) * w;
     ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#020617';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(tx, y + h / 2, isHover ? 16 : 13, 0, Math.PI * 2);
+    ctx.arc(tx, y + h / 2, isHover ? 15 : 13, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }

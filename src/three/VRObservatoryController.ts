@@ -65,16 +65,16 @@ function makeMiniLabel(text: string, color: string, widthM: number): THREE.Sprit
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, 256, 64);
 
-  ctx.fillStyle = 'rgba(7, 12, 24, 0.84)';
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 3;
+  ctx.fillStyle = 'rgba(14, 14, 17, 0.88)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(6, 6, 244, 52, 14);
+  ctx.roundRect(6, 6, 244, 52, 16);
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = '700 24px "Space Grotesk", Inter, sans-serif';
+  ctx.fillStyle = color === '#60a5fa' ? '#e4e4e7' : '#f5f5f7';
+  ctx.font = '600 22px -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, 128, 33);
@@ -91,16 +91,16 @@ function makeCompassBadge(letter: string, color: string): THREE.Sprite {
   canvas.width = 128;
   canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = 'rgba(7, 12, 24, 0.84)';
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 5;
+  ctx.fillStyle = 'rgba(14, 14, 17, 0.88)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+  ctx.lineWidth = 3.5;
   ctx.beginPath();
   ctx.arc(64, 64, 48, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = color;
-  ctx.font = '700 50px "Space Grotesk", Inter, sans-serif';
+  ctx.fillStyle = color === '#38bdf8' ? '#f5f5f7' : color;
+  ctx.font = '600 48px -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(letter, 64, 66);
@@ -210,16 +210,16 @@ function makeVRAngleBadge(deg: number): THREE.Sprite {
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, 160, 64);
 
-  ctx.fillStyle = 'rgba(7, 13, 28, 0.90)';
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 3;
+  ctx.fillStyle = 'rgba(14, 14, 17, 0.90)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(8, 8, 144, 48, 14);
+  ctx.roundRect(8, 8, 144, 48, 22);
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = '#7dd3fc';
-  ctx.font = '700 28px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#f5f5f7';
+  ctx.font = '600 26px "SF Mono", "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(`${deg.toFixed(1)}°`, 80, 33);
@@ -386,7 +386,7 @@ export class VRObservatoryController {
     this.callbacks = callbacks;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#040711');
+    this.scene.background = new THREE.Color('#050506');
 
     const w = Math.max(container.clientWidth, 1);
     const h = Math.max(container.clientHeight, 1);
@@ -463,10 +463,10 @@ export class VRObservatoryController {
     this.consoleUI.group.rotation.x = -34 * DEG2RAD;
     this.viewerRig.add(this.consoleUI.group);
 
-    // Laser hit dot
+    // Laser hit dot (crisp neutral white)
     this.hitDot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.012, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+      new THREE.SphereGeometry(0.011, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xf5f5f7 }),
     );
     this.hitDot.visible = false;
     this.scene.add(this.hitDot);
@@ -525,7 +525,7 @@ export class VRObservatoryController {
     this.vrNormalGroup = new THREE.Group();
     const vPerp = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -1.45, 0), new THREE.Vector3(0, 1.72, 0)]),
-      new THREE.LineDashedMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.78, dashSize: 0.09, gapSize: 0.06 }),
+      new THREE.LineDashedMaterial({ color: 0xa1a1aa, transparent: true, opacity: 0.65, dashSize: 0.09, gapSize: 0.06 }),
     );
     vPerp.computeLineDistances();
     this.vrNormalGroup.add(vPerp);
@@ -533,9 +533,9 @@ export class VRObservatoryController {
     this.vrTiltWedge = new THREE.Mesh(
       new THREE.BufferGeometry(),
       new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
+        color: 0xffffff,
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.14,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -544,7 +544,7 @@ export class VRObservatoryController {
 
     this.vrTiltArc = new THREE.Line(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.96 }),
+      new THREE.LineBasicMaterial({ color: 0xf5f5f7, transparent: true, opacity: 0.9 }),
     );
     this.vrNormalGroup.add(this.vrTiltArc);
     this.earthBodyGroup.add(this.vrNormalGroup);
@@ -699,7 +699,7 @@ export class VRObservatoryController {
         new THREE.Vector3(0, 0, 0),
         new THREE.Vector3(0, 0, -5),
       ]);
-      const laserMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 });
+      const laserMat = new THREE.LineBasicMaterial({ color: 0xf5f5f7, transparent: true, opacity: 0.72 });
       const laser = new THREE.Line(lineGeom, laserMat);
       controller.add(laser);
 
@@ -807,7 +807,7 @@ export class VRObservatoryController {
       this.spaceGroup.add(
         new THREE.Line(
           new THREE.BufferGeometry().setFromPoints(pts),
-          new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: r === 4.4 ? 0.25 : 0.14 }),
+          new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: r === 4.4 ? 0.14 : 0.07 }),
         ),
       );
     }
@@ -817,11 +817,11 @@ export class VRObservatoryController {
     const len = 1.65;
     parent.add(
       new THREE.Mesh(
-        new THREE.CylinderGeometry(0.018, 0.018, len * 2, 16),
-        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.92 }),
+        new THREE.CylinderGeometry(0.016, 0.016, len * 2, 16),
+        new THREE.MeshBasicMaterial({ color: 0xe4e4e7, transparent: true, opacity: 0.88 }),
       ),
     );
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.2, 16), new THREE.MeshBasicMaterial({ color: 0x7dd3fc }));
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 16), new THREE.MeshBasicMaterial({ color: 0xffffff }));
     cone.position.y = len + 0.08;
     parent.add(cone);
   }
@@ -891,7 +891,7 @@ export class VRObservatoryController {
     this.orreryOrbitLinesGroup.add(
       new THREE.Line(
         new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65 }),
+        new THREE.LineBasicMaterial({ color: 0xe4e4e7, transparent: true, opacity: 0.44 }),
       ),
     );
 
@@ -903,7 +903,7 @@ export class VRObservatoryController {
         new THREE.Vector3(pOrb.earthPositionAU.x * ORRERY_ORBIT_R, 0, pOrb.earthPositionAU.z * ORRERY_ORBIT_R),
         new THREE.Vector3(aOrb.earthPositionAU.x * ORRERY_ORBIT_R, 0, aOrb.earthPositionAU.z * ORRERY_ORBIT_R),
       ]),
-      new THREE.LineDashedMaterial({ color: 0xf472b6, transparent: true, opacity: 0.35, dashSize: 0.08, gapSize: 0.06 }),
+      new THREE.LineDashedMaterial({ color: 0xa1a1aa, transparent: true, opacity: 0.24, dashSize: 0.08, gapSize: 0.06 }),
     );
     apLine.computeLineDistances();
     this.orreryOrbitLinesGroup.add(apLine);
@@ -994,13 +994,13 @@ export class VRObservatoryController {
       const c = this.latCirclesGroup.children[0];
       this.latCirclesGroup.remove(c);
     }
-    this.latCirclesGroup.add(createVRLatRing(0, 1.007, 0x38bdf8, 0.85, false));
+    this.latCirclesGroup.add(createVRLatRing(0, 1.007, 0xffffff, 0.5, false));
     const eps = Math.abs(obliquityDeg);
     if (eps > 1.5 && eps < 88.5) {
-      this.latCirclesGroup.add(createVRLatRing(eps, 1.007, 0xfbbf24, 0.72, true));
-      this.latCirclesGroup.add(createVRLatRing(-eps, 1.007, 0xfbbf24, 0.72, true));
-      this.latCirclesGroup.add(createVRLatRing(90 - eps, 1.007, 0x67e8f9, 0.72, true));
-      this.latCirclesGroup.add(createVRLatRing(-(90 - eps), 1.007, 0x67e8f9, 0.72, true));
+      this.latCirclesGroup.add(createVRLatRing(eps, 1.007, 0xf5a623, 0.58, true));
+      this.latCirclesGroup.add(createVRLatRing(-eps, 1.007, 0xf5a623, 0.58, true));
+      this.latCirclesGroup.add(createVRLatRing(90 - eps, 1.007, 0xe4e4e7, 0.5, true));
+      this.latCirclesGroup.add(createVRLatRing(-(90 - eps), 1.007, 0xe4e4e7, 0.5, true));
     }
 
     // Update VR 0° -> obliquityDeg angle arc, shaded sector wedge, and live degree badge
@@ -1259,11 +1259,11 @@ export class VRObservatoryController {
     // Update tactile laser color feedback per controller
     for (const slot of this.controllerSlots) {
       if (this.isSlotGrabbing(slot)) {
-        slot.laserMat.color.setHex(grabbers.length >= 2 ? 0x34d399 : 0xfbbf24);
-        slot.laserMat.opacity = 0.95;
+        slot.laserMat.color.setHex(grabbers.length >= 2 ? 0x4ade80 : 0xf5a623);
+        slot.laserMat.opacity = 0.92;
       } else {
-        slot.laserMat.color.setHex(0x38bdf8);
-        slot.laserMat.opacity = 0.85;
+        slot.laserMat.color.setHex(0xf5f5f7);
+        slot.laserMat.opacity = 0.72;
       }
     }
 

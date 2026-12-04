@@ -51,10 +51,10 @@ function makeTextSprite(text: string, subtext: string | null, accentColor: strin
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
   const pad = 8;
-  const r = 14;
-  ctx.fillStyle = 'rgba(7, 12, 24, 0.8)';
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 2;
+  const r = 16;
+  ctx.fillStyle = 'rgba(14, 14, 17, 0.86)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.roundRect(pad, pad, canvas.width - pad * 2, canvas.height - pad * 2, r);
   ctx.fill();
@@ -62,13 +62,13 @@ function makeTextSprite(text: string, subtext: string | null, accentColor: strin
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '600 22px "Space Grotesk", Inter, system-ui, sans-serif';
-  ctx.fillStyle = '#f8fafc';
+  ctx.font = '600 21px -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#f5f5f7';
   ctx.fillText(text, canvas.width / 2, subtext ? 35 : canvas.height / 2);
 
   if (subtext) {
-    ctx.font = '500 17px "JetBrains Mono", monospace';
-    ctx.fillStyle = accentColor;
+    ctx.font = '500 16px "SF Mono", "JetBrains Mono", monospace';
+    ctx.fillStyle = accentColor === '#38bdf8' || accentColor === '#60a5fa' ? '#a1a1aa' : accentColor;
     ctx.fillText(subtext, canvas.width / 2, 65);
   }
 
@@ -87,16 +87,16 @@ function makeAngleBadge(deg: number, scale = 1.05): THREE.Sprite {
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, 160, 64);
 
-  ctx.fillStyle = 'rgba(7, 13, 28, 0.90)';
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 3;
+  ctx.fillStyle = 'rgba(14, 14, 17, 0.90)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(8, 8, 144, 48, 14);
+  ctx.roundRect(8, 8, 144, 48, 22);
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = '#7dd3fc';
-  ctx.font = '700 28px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#f5f5f7';
+  ctx.font = '600 26px "SF Mono", "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(`${deg.toFixed(1)}°`, 80, 33);
@@ -228,7 +228,7 @@ export class SpaceSceneController {
     this.currentOrbital = initialOrbital;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#040711');
+    this.scene.background = new THREE.Color('#050506');
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
@@ -318,29 +318,29 @@ export class SpaceSceneController {
     ]);
     const perpLine = new THREE.Line(
       perpGeom,
-      new THREE.LineDashedMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.72, dashSize: 0.14, gapSize: 0.09 }),
+      new THREE.LineDashedMaterial({ color: 0xa1a1aa, transparent: true, opacity: 0.65, dashSize: 0.14, gapSize: 0.09 }),
     );
     perpLine.computeLineDistances();
     this.eclipticNormalGroup.add(perpLine);
     this.earthOrbitCarrier.add(this.eclipticNormalGroup);
 
-    // Translucent cyan shaded sector wedge between 0° vertical and tilted North Pole
+    // Translucent frosted white sector wedge between 0° vertical and tilted North Pole
     this.tiltWedgeMesh = new THREE.Mesh(
       new THREE.BufferGeometry(),
       new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
+        color: 0xffffff,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.14,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
     );
     this.eclipticNormalGroup.add(this.tiltWedgeMesh);
 
-    // Crisp cyan outer angle arc between ecliptic normal and North Pole
+    // Crisp white outer angle arc between ecliptic normal and North Pole
     this.tiltArcMesh = new THREE.Line(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.96 }),
+      new THREE.LineBasicMaterial({ color: 0xf5f5f7, transparent: true, opacity: 0.9 }),
     );
     this.eclipticNormalGroup.add(this.tiltArcMesh);
 
@@ -487,9 +487,9 @@ export class SpaceSceneController {
       const line = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints(pts),
         new THREE.LineBasicMaterial({
-          color: 0x334155,
+          color: 0xffffff,
           transparent: true,
-          opacity: r === 23 ? 0.14 : 0.18,
+          opacity: r === 23 ? 0.06 : 0.085,
         }),
       );
       group.add(line);
@@ -502,7 +502,7 @@ export class SpaceSceneController {
     for (const [a, b] of axes) {
       const l = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints([a, b]),
-        new THREE.LineBasicMaterial({ color: 0x1e293b, transparent: true, opacity: 0.55 }),
+        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.09 }),
       );
       group.add(l);
     }
@@ -515,19 +515,19 @@ export class SpaceSceneController {
     const len = EARTH_RADIUS * 1.72;
 
     const rod = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.028, 0.028, len * 2, 16),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 }),
+      new THREE.CylinderGeometry(0.025, 0.025, len * 2, 16),
+      new THREE.MeshBasicMaterial({ color: 0xe4e4e7, transparent: true, opacity: 0.88 }),
     );
     g.add(rod);
 
     const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(0.11, 0.34, 20),
-      new THREE.MeshBasicMaterial({ color: 0x7dd3fc }),
+      new THREE.ConeGeometry(0.1, 0.32, 20),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
     );
     cone.position.y = len + 0.14;
     g.add(cone);
 
-    const nLabel = makeTextSprite('N · Polaris Axis', null, '#38bdf8');
+    const nLabel = makeTextSprite('N · Polaris Axis', null, '#e4e4e7');
     nLabel.scale.set(2.4, 0.48, 1);
     nLabel.position.set(0, len + 0.65, 0);
     this.northPoleLabelSprite = nLabel;
@@ -540,7 +540,7 @@ export class SpaceSceneController {
     }
     const eqPlaneRing = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(eqRingPts),
-      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.25 }),
+      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18 }),
     );
     g.add(eqPlaneRing);
 
@@ -656,15 +656,15 @@ export class SpaceSceneController {
     }
 
     const r = EARTH_RADIUS * 1.006;
-    this.latCirclesGroup.add(createLatitudeRing(0, r, 0x38bdf8, 0.85, false));
+    this.latCirclesGroup.add(createLatitudeRing(0, r, 0xffffff, 0.48, false));
 
     const eps = Math.abs(obliquityDeg);
     if (eps > 1.5 && eps < 88.5) {
-      this.latCirclesGroup.add(createLatitudeRing(eps, r, 0xfbbf24, 0.72, true));
-      this.latCirclesGroup.add(createLatitudeRing(-eps, r, 0xfbbf24, 0.72, true));
+      this.latCirclesGroup.add(createLatitudeRing(eps, r, 0xf5a623, 0.56, true));
+      this.latCirclesGroup.add(createLatitudeRing(-eps, r, 0xf5a623, 0.56, true));
       const polarLat = 90 - eps;
-      this.latCirclesGroup.add(createLatitudeRing(polarLat, r, 0x67e8f9, 0.72, true));
-      this.latCirclesGroup.add(createLatitudeRing(-polarLat, r, 0x67e8f9, 0.72, true));
+      this.latCirclesGroup.add(createLatitudeRing(polarLat, r, 0xe4e4e7, 0.48, true));
+      this.latCirclesGroup.add(createLatitudeRing(-polarLat, r, 0xe4e4e7, 0.48, true));
     }
 
     const arcPts: THREE.Vector3[] = [];
@@ -754,7 +754,7 @@ export class SpaceSceneController {
 
     const trackLine = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(pts),
-      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.56 }),
+      new THREE.LineBasicMaterial({ color: 0xe4e4e7, transparent: true, opacity: 0.42 }),
     );
     this.orbitRingGroup.add(trackLine);
 
@@ -764,9 +764,9 @@ export class SpaceSceneController {
     const apsidalLine = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([periPos, aphPos]),
       new THREE.LineDashedMaterial({
-        color: 0xf472b6,
+        color: 0xa1a1aa,
         transparent: true,
-        opacity: 0.28,
+        opacity: 0.22,
         dashSize: 0.55,
         gapSize: 0.42,
       }),
@@ -794,8 +794,8 @@ export class SpaceSceneController {
       const p1 = this.getOrbitVisualPos(computeOrbitalState(d + 2, 12), exaggerateEcc);
       const dir = p1.clone().sub(p0).normalize();
       const cone = new THREE.Mesh(
-        new THREE.ConeGeometry(0.28, 0.85, 14),
-        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72 }),
+        new THREE.ConeGeometry(0.24, 0.78, 14),
+        new THREE.MeshBasicMaterial({ color: 0xe4e4e7, transparent: true, opacity: 0.6 }),
       );
       cone.position.copy(p0);
       cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);

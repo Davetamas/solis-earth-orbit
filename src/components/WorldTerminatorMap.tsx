@@ -27,13 +27,13 @@ export function WorldTerminatorMap({ orbital, latitude, longitude, onPickLocatio
     const H = canvas.height;
     const rings = getLandRings();
 
-    // 1) Ocean backdrop
-    ctx.fillStyle = '#091b33';
+    // 1) Neutral obsidian ocean backdrop (Apple Maps dark style)
+    ctx.fillStyle = '#111114';
     ctx.fillRect(0, 0, W, H);
 
-    // 2) Continents
-    ctx.fillStyle = '#1e3a34';
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.25)';
+    // 2) Matte graphite continents
+    ctx.fillStyle = '#27272c';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.lineWidth = 0.7;
     ctx.beginPath();
     for (const ring of rings) {
@@ -74,11 +74,11 @@ export function WorldTerminatorMap({ orbital, latitude, longitude, onPickLocatio
         const sinAlt = sinLat * sinDec + cosLat * cosDec * Math.cos(lonRad - subLonRad);
         if (sinAlt < 0.04) {
           if (sinAlt < -0.14) {
-            ctx.fillStyle = 'rgba(2, 6, 18, 0.66)';
+            ctx.fillStyle = 'rgba(4, 4, 5, 0.72)';
           } else if (sinAlt < -0.02) {
-            ctx.fillStyle = 'rgba(12, 20, 48, 0.44)';
+            ctx.fillStyle = 'rgba(12, 12, 14, 0.48)';
           } else {
-            ctx.fillStyle = 'rgba(245, 130, 50, 0.16)';
+            ctx.fillStyle = 'rgba(245, 166, 35, 0.14)';
           }
           ctx.fillRect(px, py, step, step);
         }
@@ -90,7 +90,7 @@ export function WorldTerminatorMap({ orbital, latitude, longitude, onPickLocatio
       const y = ((90 - latDeg) / 180) * H;
       ctx.save();
       ctx.strokeStyle = color;
-      ctx.lineWidth = 0.85;
+      ctx.lineWidth = 0.8;
       if (dashed) ctx.setLineDash([4, 4]);
       ctx.beginPath();
       ctx.moveTo(0, y);
@@ -98,38 +98,38 @@ export function WorldTerminatorMap({ orbital, latitude, longitude, onPickLocatio
       ctx.stroke();
       ctx.restore();
     };
-    drawLatLine(0, 'rgba(56, 189, 248, 0.45)', false);
+    drawLatLine(0, 'rgba(255, 255, 255, 0.22)', false);
     const eps = Math.abs(orbital.obliquityDeg);
     if (eps > 2 && eps < 88) {
-      drawLatLine(eps, 'rgba(251, 191, 36, 0.35)', true);
-      drawLatLine(-eps, 'rgba(251, 191, 36, 0.35)', true);
-      drawLatLine(90 - eps, 'rgba(103, 232, 249, 0.35)', true);
-      drawLatLine(-(90 - eps), 'rgba(103, 232, 249, 0.35)', true);
+      drawLatLine(eps, 'rgba(245, 166, 35, 0.26)', true);
+      drawLatLine(-eps, 'rgba(245, 166, 35, 0.26)', true);
+      drawLatLine(90 - eps, 'rgba(255, 255, 255, 0.16)', true);
+      drawLatLine(-(90 - eps), 'rgba(255, 255, 255, 0.16)', true);
     }
 
-    // 5) Subsolar zenith marker (gold Sun icon)
+    // 5) Subsolar zenith marker (warm amber Sun dot)
     const sx = ((orbital.subsolarLonDeg + 180) / 360) * W;
     const sy = ((90 - orbital.subsolarLatDeg) / 180) * H;
     ctx.beginPath();
     ctx.arc(sx, sy, 6, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(251, 191, 36, 0.28)';
+    ctx.fillStyle = 'rgba(245, 166, 35, 0.25)';
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
-    ctx.fillStyle = '#fde047';
+    ctx.arc(sx, sy, 3.1, 0, Math.PI * 2);
+    ctx.fillStyle = '#f5a623';
     ctx.fill();
 
-    // 6) Observer pin (emerald beacon)
+    // 6) Observer pin (crisp mint dot)
     const ox = ((longitude + 180) / 360) * W;
     const oy = ((90 - latitude) / 180) * H;
     ctx.beginPath();
-    ctx.arc(ox, oy, 7.5, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
-    ctx.lineWidth = 1.6;
+    ctx.arc(ox, oy, 7.2, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(74, 222, 128, 0.82)';
+    ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(ox, oy, 3.6, 0, Math.PI * 2);
-    ctx.fillStyle = '#34d399';
+    ctx.arc(ox, oy, 3.4, 0, Math.PI * 2);
+    ctx.fillStyle = '#4ade80';
     ctx.fill();
   }, [orbital, latitude, longitude]);
 

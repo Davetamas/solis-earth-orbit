@@ -151,10 +151,10 @@ function createGroundTexture(): THREE.CanvasTexture {
   const half = size / 2;
 
   const radGrad = ctx.createRadialGradient(half, half, 12, half, half, half);
-  radGrad.addColorStop(0, '#304944');
-  radGrad.addColorStop(0.55, '#223836');
-  radGrad.addColorStop(0.88, '#17282b');
-  radGrad.addColorStop(1.0, '#101d24');
+  radGrad.addColorStop(0, '#27272b');
+  radGrad.addColorStop(0.55, '#1b1b1f');
+  radGrad.addColorStop(0.88, '#131316');
+  radGrad.addColorStop(1.0, '#0d0d10');
   ctx.fillStyle = radGrad;
   ctx.fillRect(0, 0, size, size);
 
@@ -168,11 +168,11 @@ function createGroundTexture(): THREE.CanvasTexture {
     const r0 = isCard ? half * 0.82 : isInter ? half * 0.88 : half * 0.92;
     const r1 = half * 0.985;
     ctx.strokeStyle = isCard
-      ? 'rgba(125, 211, 252, 0.55)'
+      ? 'rgba(255, 255, 255, 0.45)'
       : isInter
-        ? 'rgba(148, 163, 184, 0.42)'
-        : 'rgba(148, 163, 184, 0.22)';
-    ctx.lineWidth = isCard ? 2.2 : 1.2;
+        ? 'rgba(255, 255, 255, 0.24)'
+        : 'rgba(255, 255, 255, 0.12)';
+    ctx.lineWidth = isCard ? 2.0 : 1.1;
     ctx.beginPath();
     ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
     ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
@@ -193,16 +193,16 @@ function makeCompassLabel(text: string, color: string, scale = 1.45): THREE.Spri
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, 128, 128);
 
-  ctx.fillStyle = 'rgba(7, 12, 24, 0.76)';
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 4;
+  ctx.fillStyle = 'rgba(14, 14, 17, 0.86)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+  ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.arc(64, 64, 46, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = color;
-  ctx.font = '700 46px "Space Grotesk", Inter, sans-serif';
+  ctx.fillStyle = color === '#38bdf8' ? '#f5f5f7' : color;
+  ctx.font = '600 44px -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, 64, 66);
@@ -263,7 +263,7 @@ export class SkyDomeController {
     this.container = container;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#050914');
+    this.scene.background = new THREE.Color('#070709');
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);

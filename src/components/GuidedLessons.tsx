@@ -41,7 +41,7 @@ export const GUIDED_LESSONS: LessonStep[] = [
     tag: 'Core Principle',
     body: 'Earth spins around an axis tilted 23.44° from upright. Crucially, as Earth orbits the Sun each year, that axis stays locked pointing in the exact same direction in space (toward Polaris, the North Star).',
     takeaway: 'It is the constant tilt direction—not Earth flipping back and forth—that makes different hemispheres lean toward the Sun in June vs. December.',
-    experiment: 'Watch the cyan Polaris axis arrow stay strictly parallel as Earth sweeps around the Sun!',
+    experiment: 'Watch the white Polaris axis arrow stay strictly parallel as Earth sweeps around the Sun!',
     setup: {
       dayOfYear: MARCH_EQUINOX_DOY,
       utcHours: 12,

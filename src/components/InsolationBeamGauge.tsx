@@ -69,13 +69,13 @@ export function InsolationBeamGauge({ local }: Props) {
       >
         <defs>
           <linearGradient id="beamGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#fde047" stopOpacity="0.62" />
-            <stop offset="100%" stopColor="#f59e0b" stopOpacity="0.18" />
+            <stop offset="0%" stopColor="#f5a623" stopOpacity="0.48" />
+            <stop offset="100%" stopColor="#f5a623" stopOpacity="0.1" />
           </linearGradient>
         </defs>
 
         {/* Ground surface */}
-        <line x1="12" y1={groundY} x2="228" y2={groundY} stroke="rgba(148,163,184,0.45)" strokeWidth="1.5" />
+        <line x1="12" y1={groundY} x2="228" y2={groundY} stroke="rgba(255,255,255,0.22)" strokeWidth="1.2" />
 
         {isLit ? (
           <>
@@ -89,8 +89,9 @@ export function InsolationBeamGauge({ local }: Props) {
               y1={topLeftY}
               x2={leftGroundX}
               y2={groundY}
-              stroke="#fbbf24"
-              strokeWidth="1.2"
+              stroke="#f5a623"
+              strokeOpacity="0.8"
+              strokeWidth="1.1"
               strokeDasharray="3 2"
             />
             <line
@@ -98,8 +99,9 @@ export function InsolationBeamGauge({ local }: Props) {
               y1={topRightY}
               x2={rightGroundX}
               y2={groundY}
-              stroke="#fbbf24"
-              strokeWidth="1.2"
+              stroke="#f5a623"
+              strokeOpacity="0.8"
+              strokeWidth="1.1"
               strokeDasharray="3 2"
             />
 
@@ -109,25 +111,25 @@ export function InsolationBeamGauge({ local }: Props) {
               y1={groundY}
               x2={rightGroundX}
               y2={groundY}
-              stroke="#fbbf24"
-              strokeWidth="4"
+              stroke="#f5a623"
+              strokeWidth="3.5"
               strokeLinecap="round"
             />
 
             {/* Angle indicator label */}
-            <text x="16" y="20" fill="#e2e8f0" fontSize="10" fontFamily="JetBrains Mono, monospace">
+            <text x="16" y="20" fill="#e4e4e7" fontSize="9.8" fontFamily="SF Mono, JetBrains Mono, monospace">
               Angle: {alt.toFixed(1)}°
             </text>
-            <text x="16" y="34" fill="#fbbf24" fontSize="10" fontFamily="JetBrains Mono, monospace">
+            <text x="16" y="34" fill="#a1a1aa" fontSize="9.8" fontFamily="SF Mono, JetBrains Mono, monospace">
               Intensity: {intensityPct}%
             </text>
             <text
               x={centerX}
               y="92"
               textAnchor="middle"
-              fill="#94a3b8"
-              fontSize="9.5"
-              fontFamily="JetBrains Mono, monospace"
+              fill="#71717a"
+              fontSize="9.2"
+              fontFamily="SF Mono, JetBrains Mono, monospace"
             >
               Same beam covers {spreadLabel}
             </text>
@@ -137,9 +139,9 @@ export function InsolationBeamGauge({ local }: Props) {
             x="120"
             y="48"
             textAnchor="middle"
-            fill="#94a3b8"
-            fontSize="10.5"
-            fontFamily="Inter, system-ui, sans-serif"
+            fill="#71717a"
+            fontSize="10.2"
+            fontFamily="-apple-system, Inter, system-ui, sans-serif"
           >
             Sun below horizon ({local.altitudeDeg.toFixed(1)}°) · Night
           </text>
