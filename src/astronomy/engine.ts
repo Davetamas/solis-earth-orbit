@@ -1,0 +1,723 @@
+/**
+ * Solis Astronomical Physics Engine
+ *
+ * Implements high-precision orbital mechanics and spherical astronomy based on
+ * Jean Meeus ("Astronomical Algorithms") and NOAA solar position equations.
+ *
+ * Coordinate convention (Three.js right-handed, +Y = North Ecliptic Pole):
+ * - Sun is at the origin (0, 0, 0) in heliocentric coordinates.
+ * - Earth orbits counter-clockwise when viewed from +Y:
+ *     earthPos = (-r * cos(lambdaSun), 0, +r * sin(lambdaSun))
+ * - Direction from Earth to Sun:
+ *     sunDir = (+cos(lambdaSun), 0, -sin(lambdaSun))
+ * - Earth's spin axis (North Pole) is fixed in inertial space, tilted by obliquity ε:
+ *     northPole = (0, cos(ε), -sin(ε))
+ *   (achieved via rotation.x = -ε on the Earth tilt frame)
+ */
+
+export const DEG2RAD = Math.PI / 180;
+export const RAD2DEG = 180 / Math.PI;
+
+export const EARTH_DEFAULT_OBLIQUITY_DEG = 23.4393;
+export const EARTH_ECCENTRICITY = 0.0167086;
+export const EARTH_SEMI_MAJOR_AXIS_AU = 1.000001018;
+export const AU_IN_MILLION_KM = 149.5978707;
+export const SOLAR_CONSTANT_WM2 = 1361; // Top-of-atmosphere solar irradiance at 1 AU
+export const TROPICAL_YEAR_DAYS = 365.2422;
+export const DAYS_IN_YEAR = 365;
+
+// Reference calendar day-of-year (1-based, Jan 1 = 1) for a standard non-leap year (e.g. 2026)
+export const PERIHELION_DOY = 3.0; // ~Jan 3
+export const MARCH_EQUINOX_DOY = 79.6; // ~Mar 20
+export const JUNE_SOLSTICE_DOY = 172.3; // ~Jun 21
+export const APHELION_DOY = 185.8; // ~Jul 4
+export const SEPTEMBER_EQUINOX_DOY = 265.9; // ~Sep 22
+export const DECEMBER_SOLSTICE_DOY = 355.9; // ~Dec 21
+
+// Ecliptic longitude of Earth's perihelion (apparent solar longitude at perihelion ≈ 282.94°)
+export const SOLAR_LONGITUDE_AT_PERIHELION_DEG = 282.9373;
+
+export type TwilightPhase =
+  | 'daylight'
+  | 'golden-hour'
+  | 'civil-twilight'
+  | 'nautical-twilight'
+  | 'astronomical-twilight'
+  | 'night';
+
+export type DaylightRegime = 'normal' | 'polar-day' | 'polar-night';
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface OrbitalState {
+  dayOfYear: number; // 1.0 to 366.0 (1.0 = Jan 1 00:00)
+  utcHours: number; // 0.0 to 24.0
+  obliquityDeg: number; // Axial tilt in degrees (default 23.4393)
+  eccentricity: number; // Orbital eccentricity (default 0.0167086)
+  solarLongitudeDeg: number; // Apparent ecliptic longitude of Sun λ☉ [0, 360)
+  solarRightAscensionDeg: number; // Apparent right ascension α☉ [0, 360)
+  solarDeclinationDeg: number; // Declination δ [-ε, +ε]
+  equationOfTimeMin: number; // Apparent - Mean solar time in minutes
+  distanceAU: number; // Earth-Sun distance in AU
+  distanceMillionKm: number; // Earth-Sun distance in million km
+  orbitalSpeedKmS: number; // Instantaneous orbital speed (km/s)
+  subsolarLatDeg: number; // Latitude where Sun is directly at zenith
+  subsolarLonDeg: number; // Longitude (-180..180, E+) where Sun is directly at zenith
+  earthPositionAU: Vec3; // Heliocentric position in Three.js Y-up coords
+  sunDirectionWorld: Vec3; // Unit vector from Earth to Sun in world space
+  northPoleWorld: Vec3; // Unit vector of Earth's North Pole in world space
+  earthSpinRotationRad: number; // Y-axis rotation inside the tilted Earth frame
+  northSeasonLabel: string;
+  southSeasonLabel: string;
+}
+
+export interface LocalSolarState {
+  latitudeDeg: number;
+  longitudeDeg: number;
+  altitudeDeg: number; // True geometric solar elevation (-90..+90)
+  apparentAltitudeDeg: number; // Atmospheric-refraction-adjusted solar elevation
+  azimuthDeg: number; // Compass azimuth from North (0=N, 90=E, 180=S, 270=W)
+  zenithAngleDeg: number; // 90 - altitudeDeg
+  hourAngleDeg: number; // 0 at solar noon, negative AM, positive PM
+  localSolarTimeHours: number; // Apparent local solar time [0, 24)
+  localMeanTimeHours: number; // Approximate standard solar/zone time [0, 24)
+  phase: TwilightPhase;
+  phaseLabel: string;
+  relativeInsolation: number; // 0..1+ relative beam intensity (sin(alt) / r^2)
+  clearSkyIrradianceWm2: number; // Estimated surface direct+diffuse clear-sky W/m²
+  beamSpreadFactor: number; // 1 / sin(alt) — area spread factor (Infinity if alt <= 0)
+  shadowLengthRatio: number | null; // Shadow length per 1m gnomon (null if Sun below horizon)
+  shadowAzimuthDeg: number; // Direction shadow points (opposite Sun azimuth)
+}
+
+export interface DaySummary {
+  daylightHours: number;
+  nightHours: number;
+  regime: DaylightRegime;
+  sunriseLocalSolarHours: number | null;
+  sunsetLocalSolarHours: number | null;
+  sunriseUtcHours: number | null;
+  sunsetUtcHours: number | null;
+  solarNoonUtcHours: number;
+  solarNoonAltitudeDeg: number;
+  solarMidnightAltitudeDeg: number;
+  sunriseAzimuthDeg: number | null;
+  sunsetAzimuthDeg: number | null;
+  twilightSegments: Array<{
+    startHour: number;
+    endHour: number;
+    phase: TwilightPhase;
+  }>;
+}
+
+export interface SunPathPoint {
+  localSolarHour: number;
+  utcHour: number;
+  altitudeDeg: number;
+  azimuthDeg: number;
+  skyPos: Vec3; // Unit sphere position: +X=East, +Y=Up, -Z=North (Three.js sky dome)
+}
+
+export interface AnnualDayPoint {
+  dayOfYear: number;
+  daylightHours: number;
+  noonAltitudeDeg: number;
+  declinationDeg: number;
+  distanceAU: number;
+}
+
+export interface AnalemmaPoint {
+  dayOfYear: number;
+  altitudeDeg: number;
+  azimuthDeg: number;
+  skyPos: Vec3;
+}
+
+export function normalizeDeg(deg: number): number {
+  const m = deg % 360;
+  return m < 0 ? m + 360 : m;
+}
+
+export function wrapLonDeg(deg: number): number {
+  let x = ((deg + 180) % 360 + 360) % 360 - 180;
+  if (x === -180) x = 180;
+  return x;
+}
+
+export function normalizeHours(h: number): number {
+  const m = h % 24;
+  return m < 0 ? m + 24 : m;
+}
+
+export function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+/**
+ * Solve Kepler's Equation M = E - e*sin(E) using Newton-Raphson iteration.
+ */
+export function solveKepler(meanAnomalyRad: number, eccentricity: number): number {
+  let E = meanAnomalyRad + eccentricity * Math.sin(meanAnomalyRad);
+  for (let i = 0; i < 8; i++) {
+    const f = E - eccentricity * Math.sin(E) - meanAnomalyRad;
+    const fp = 1 - eccentricity * Math.cos(E);
+    const delta = f / fp;
+    E -= delta;
+    if (Math.abs(delta) < 1e-11) break;
+  }
+  return E;
+}
+
+/**
+ * Atmospheric refraction correction in degrees (Saemundsson / Meeus approximation).
+ */
+export function atmosphericRefractionDeg(trueAltitudeDeg: number): number {
+  if (trueAltitudeDeg < -2.0) return 0;
+  if (trueAltitudeDeg > 85.0) return 0;
+  const h = Math.max(trueAltitudeDeg, -1.0);
+  const refrArcmin = 1.02 / Math.tan((h + 10.3 / (h + 5.11)) * DEG2RAD);
+  return Math.max(0, refrArcmin / 60);
+}
+
+/**
+ * Compute full heliocentric & geocentric orbital state for any dayOfYear [1..366),
+ * utcHours [0..24), and optional axial tilt / eccentricity overrides.
+ */
+export function computeOrbitalState(
+  dayOfYear: number,
+  utcHours: number,
+  obliquityDeg: number = EARTH_DEFAULT_OBLIQUITY_DEG,
+  eccentricity: number = EARTH_ECCENTRICITY,
+): OrbitalState {
+  const fracDay = dayOfYear + utcHours / 24;
+  // Mean anomaly measured from perihelion (~Jan 3.0)
+  const daysSincePerihelion = fracDay - PERIHELION_DOY;
+  const meanAnomalyDeg = normalizeDeg((360 / TROPICAL_YEAR_DAYS) * daysSincePerihelion);
+  const meanAnomalyRad = meanAnomalyDeg * DEG2RAD;
+
+  // Solve Kepler's equation for eccentric anomaly E
+  const E = solveKepler(meanAnomalyRad, eccentricity);
+
+  // True anomaly ν
+  const sinNu = (Math.sqrt(1 - eccentricity * eccentricity) * Math.sin(E)) / (1 - eccentricity * Math.cos(E));
+  const cosNu = (Math.cos(E) - eccentricity) / (1 - eccentricity * Math.cos(E));
+  const trueAnomalyDeg = normalizeDeg(Math.atan2(sinNu, cosNu) * RAD2DEG);
+
+  // Apparent solar ecliptic longitude λ☉ (0° = March Equinox, 90° = June Solstice)
+  const solarLongitudeDeg = normalizeDeg(SOLAR_LONGITUDE_AT_PERIHELION_DEG + trueAnomalyDeg);
+  const lambdaRad = solarLongitudeDeg * DEG2RAD;
+
+  // Mean solar longitude (for Equation of Time)
+  const meanSolarLongitudeDeg = normalizeDeg(SOLAR_LONGITUDE_AT_PERIHELION_DEG + meanAnomalyDeg);
+
+  // Earth-Sun distance r (AU) and orbital velocity (vis-viva equation)
+  const distanceAU = EARTH_SEMI_MAJOR_AXIS_AU * (1 - eccentricity * Math.cos(E));
+  const distanceMillionKm = distanceAU * AU_IN_MILLION_KM;
+  // Standard gravitational parameter GM_sun / (1 AU) gives v_circ ≈ 29.7847 km/s
+  const orbitalSpeedKmS = 29.7847 * Math.sqrt(2 / distanceAU - 1 / EARTH_SEMI_MAJOR_AXIS_AU);
+
+  // Obliquity ε
+  const epsRad = obliquityDeg * DEG2RAD;
+
+  // Solar declination δ and Right Ascension α
+  const sinDec = clamp(Math.sin(epsRad) * Math.sin(lambdaRad), -1, 1);
+  const solarDeclinationRad = Math.asin(sinDec);
+  const solarDeclinationDeg = solarDeclinationRad * RAD2DEG;
+
+  const raRad = Math.atan2(Math.cos(epsRad) * Math.sin(lambdaRad), Math.cos(lambdaRad));
+  const solarRightAscensionDeg = normalizeDeg(raRad * RAD2DEG);
+
+  // Equation of Time: EoT = 4 * (MeanLongitude - RightAscension) in minutes
+  let diffDeg = meanSolarLongitudeDeg - solarRightAscensionDeg;
+  while (diffDeg > 180) diffDeg -= 360;
+  while (diffDeg < -180) diffDeg += 360;
+  const equationOfTimeMin = diffDeg * 4;
+
+  // Subsolar point on Earth
+  const subsolarLatDeg = solarDeclinationDeg;
+  const subsolarLonDeg = wrapLonDeg(15 * (12 - utcHours) - equationOfTimeMin / 4);
+
+  // 3D heliocentric coordinates (Three.js right-handed, +Y = North Ecliptic Pole)
+  // At March Equinox (λ=0°): Earth at (-r, 0, 0), Sun direction (+1, 0, 0)
+  // At June Solstice (λ=90°): Earth at (0, 0, +r), Sun direction (0, 0, -1)
+  const earthPositionAU: Vec3 = {
+    x: -distanceAU * Math.cos(lambdaRad),
+    y: 0,
+    z: distanceAU * Math.sin(lambdaRad),
+  };
+
+  const sunDirectionWorld: Vec3 = {
+    x: Math.cos(lambdaRad),
+    y: 0,
+    z: -Math.sin(lambdaRad),
+  };
+
+  // Fixed inertial spin axis (points toward Polaris, tilted toward June Solstice Sun)
+  const northPoleWorld: Vec3 = {
+    x: 0,
+    y: Math.cos(epsRad),
+    z: -Math.sin(epsRad),
+  };
+
+  // Exact Y-rotation inside tilted Earth frame so subsolar geographic point aligns with Sun
+  const earthSpinRotationRad = (solarRightAscensionDeg - subsolarLonDeg) * DEG2RAD;
+
+  const { northSeasonLabel, southSeasonLabel } = getSeasonLabels(solarLongitudeDeg, obliquityDeg);
+
+  return {
+    dayOfYear,
+    utcHours,
+    obliquityDeg,
+    eccentricity,
+    solarLongitudeDeg,
+    solarRightAscensionDeg,
+    solarDeclinationDeg,
+    equationOfTimeMin,
+    distanceAU,
+    distanceMillionKm,
+    orbitalSpeedKmS,
+    subsolarLatDeg,
+    subsolarLonDeg,
+    earthPositionAU,
+    sunDirectionWorld,
+    northPoleWorld,
+    earthSpinRotationRad,
+    northSeasonLabel,
+    southSeasonLabel,
+  };
+}
+
+export function getSeasonLabels(
+  solarLongitudeDeg: number,
+  obliquityDeg: number,
+): { northSeasonLabel: string; southSeasonLabel: string } {
+  if (Math.abs(obliquityDeg) < 1.0) {
+    return {
+      northSeasonLabel: 'Perpetual Equinox',
+      southSeasonLabel: 'Perpetual Equinox',
+    };
+  }
+  const lam = normalizeDeg(solarLongitudeDeg);
+  if (lam >= 355 || lam < 5) {
+    return { northSeasonLabel: 'March Equinox (Spring)', southSeasonLabel: 'March Equinox (Autumn)' };
+  }
+  if (lam >= 85 && lam < 95) {
+    return { northSeasonLabel: 'June Solstice (Summer)', southSeasonLabel: 'June Solstice (Winter)' };
+  }
+  if (lam >= 175 && lam < 185) {
+    return { northSeasonLabel: 'September Equinox (Autumn)', southSeasonLabel: 'September Equinox (Spring)' };
+  }
+  if (lam >= 265 && lam < 275) {
+    return { northSeasonLabel: 'December Solstice (Winter)', southSeasonLabel: 'December Solstice (Summer)' };
+  }
+  if (lam < 90) {
+    return { northSeasonLabel: 'Spring', southSeasonLabel: 'Autumn' };
+  }
+  if (lam < 180) {
+    return { northSeasonLabel: 'Summer', southSeasonLabel: 'Winter' };
+  }
+  if (lam < 270) {
+    return { northSeasonLabel: 'Autumn', southSeasonLabel: 'Spring' };
+  }
+  return { northSeasonLabel: 'Winter', southSeasonLabel: 'Summer' };
+}
+
+export function classifyTwilightPhase(altitudeDeg: number): {
+  phase: TwilightPhase;
+  phaseLabel: string;
+} {
+  if (altitudeDeg >= 6) return { phase: 'daylight', phaseLabel: 'Daylight' };
+  if (altitudeDeg >= -0.833) return { phase: 'golden-hour', phaseLabel: 'Golden Hour' };
+  if (altitudeDeg >= -6) return { phase: 'civil-twilight', phaseLabel: 'Civil Twilight' };
+  if (altitudeDeg >= -12) return { phase: 'nautical-twilight', phaseLabel: 'Nautical Twilight' };
+  if (altitudeDeg >= -18) return { phase: 'astronomical-twilight', phaseLabel: 'Astronomical Twilight' };
+  return { phase: 'night', phaseLabel: 'Night' };
+}
+
+/**
+ * Convert solar altitude & compass azimuth (0=N, 90=E, 180=S, 270=W)
+ * into a unit vector in the local sky dome (Three.js: +X=East, +Y=Zenith, -Z=North).
+ */
+export function altAzToSkyVec3(altitudeDeg: number, azimuthDeg: number, radius = 1): Vec3 {
+  const alt = altitudeDeg * DEG2RAD;
+  const az = azimuthDeg * DEG2RAD;
+  const cosAlt = Math.cos(alt);
+  return {
+    x: radius * cosAlt * Math.sin(az), // +X is East (az = 90°)
+    y: radius * Math.sin(alt), // +Y is Zenith (alt = 90°)
+    z: -radius * cosAlt * Math.cos(az), // -Z is North (az = 0°), +Z is South (az = 180°)
+  };
+}
+
+/**
+ * Compute exact local solar state for an observer at (latitudeDeg, longitudeDeg)
+ * given the current OrbitalState.
+ */
+export function computeLocalSolarState(
+  orbital: OrbitalState,
+  latitudeDeg: number,
+  longitudeDeg: number,
+): LocalSolarState {
+  const phi = clamp(latitudeDeg, -89.999, 89.999) * DEG2RAD;
+  const delta = orbital.solarDeclinationDeg * DEG2RAD;
+
+  // Local mean solar time based on longitude (approx solar timezone)
+  const localMeanTimeHours = normalizeHours(orbital.utcHours + longitudeDeg / 15);
+  // Apparent local solar time (includes Equation of Time)
+  const localSolarTimeHours = normalizeHours(localMeanTimeHours + orbital.equationOfTimeMin / 60);
+
+  // Hour angle H: 0° at solar noon, -90° at 06:00 solar, +90° at 18:00 solar
+  const hourAngleDeg = wrapLonDeg((localSolarTimeHours - 12) * 15);
+  const H = hourAngleDeg * DEG2RAD;
+
+  // Solar altitude (elevation)
+  const sinAlt = clamp(Math.sin(phi) * Math.sin(delta) + Math.cos(phi) * Math.cos(delta) * Math.cos(H), -1, 1);
+  const altRad = Math.asin(sinAlt);
+  const altitudeDeg = altRad * RAD2DEG;
+  const apparentAltitudeDeg = altitudeDeg + atmosphericRefractionDeg(altitudeDeg);
+  const zenithAngleDeg = 90 - altitudeDeg;
+
+  // Solar azimuth (from North, clockwise: N=0°, E=90°, S=180°, W=270°)
+  // Using stable two-argument atan2 formula valid at all latitudes & hemispheres
+  const sinAzNum = -Math.cos(delta) * Math.sin(H);
+  const cosAzNum = Math.sin(delta) * Math.cos(phi) - Math.cos(delta) * Math.sin(phi) * Math.cos(H);
+  const azimuthDeg = normalizeDeg(Math.atan2(sinAzNum, cosAzNum) * RAD2DEG);
+
+  const { phase, phaseLabel } = classifyTwilightPhase(altitudeDeg);
+
+  // Relative solar intensity on a horizontal ground surface (accounts for inverse-square r^2 & sin(alt))
+  const relativeInsolation = sinAlt > 0 ? sinAlt / (orbital.distanceAU * orbital.distanceAU) : 0;
+
+  // Clear-sky ground irradiance estimate (Meinel / Kasten-Young air mass approximation)
+  let clearSkyIrradianceWm2 = 0;
+  if (altitudeDeg > 0) {
+    const airMass = 1 / (sinAlt + 0.50572 * Math.pow(altitudeDeg + 6.07995, -1.6364));
+    const directTransmittance = Math.pow(0.7, Math.pow(Math.min(airMass, 38), 0.678));
+    clearSkyIrradianceWm2 =
+      (SOLAR_CONSTANT_WM2 / (orbital.distanceAU * orbital.distanceAU)) *
+      (directTransmittance * 0.88 + 0.12) *
+      sinAlt;
+  }
+
+  // Beam spread factor: a 1m² beam spreads over (1 / sin(alt)) m² of ground
+  const beamSpreadFactor = sinAlt > 0.01 ? 1 / sinAlt : Infinity;
+
+  // Gnomon shadow length per unit height (1 / tan(alt))
+  const shadowLengthRatio =
+    apparentAltitudeDeg > 0.25 ? Math.min(30, 1 / Math.tan(apparentAltitudeDeg * DEG2RAD)) : null;
+  const shadowAzimuthDeg = normalizeDeg(azimuthDeg + 180);
+
+  return {
+    latitudeDeg,
+    longitudeDeg,
+    altitudeDeg,
+    apparentAltitudeDeg,
+    azimuthDeg,
+    zenithAngleDeg,
+    hourAngleDeg,
+    localSolarTimeHours,
+    localMeanTimeHours,
+    phase,
+    phaseLabel,
+    relativeInsolation,
+    clearSkyIrradianceWm2,
+    beamSpreadFactor,
+    shadowLengthRatio,
+    shadowAzimuthDeg,
+  };
+}
+
+/**
+ * Compute full 24-hour day summary (sunrise, sunset, daylight length, twilight segments,
+ * solar noon altitude, polar day/night detection) for a given day & location.
+ */
+export function computeDaySummary(
+  dayOfYear: number,
+  latitudeDeg: number,
+  longitudeDeg: number,
+  obliquityDeg: number = EARTH_DEFAULT_OBLIQUITY_DEG,
+  eccentricity: number = EARTH_ECCENTRICITY,
+): DaySummary {
+  // Evaluate orbital geometry at local solar noon of this day for peak accuracy
+  const approxNoonUtc = normalizeHours(12 - longitudeDeg / 15);
+  const orb = computeOrbitalState(dayOfYear, approxNoonUtc, obliquityDeg, eccentricity);
+
+  const phi = clamp(latitudeDeg, -89.999, 89.999) * DEG2RAD;
+  const delta = orb.solarDeclinationDeg * DEG2RAD;
+
+  // Standard sunrise/sunset zenith angle = 90.833° (includes 34' refraction + 16' solar semi-diameter)
+  const sinHorizon = Math.sin(-0.833 * DEG2RAD);
+  const cosH0 = (sinHorizon - Math.sin(phi) * Math.sin(delta)) / (Math.cos(phi) * Math.cos(delta));
+
+  const solarNoonUtcHours = normalizeHours(12 - longitudeDeg / 15 - orb.equationOfTimeMin / 60);
+  const solarNoonAltitudeDeg = 90 - Math.abs(latitudeDeg - orb.solarDeclinationDeg);
+  const solarMidnightAltitudeDeg = -(90 - Math.abs(latitudeDeg + orb.solarDeclinationDeg));
+
+  let regime: DaylightRegime = 'normal';
+  let daylightHours = 0;
+  let sunriseLocalSolarHours: number | null = null;
+  let sunsetLocalSolarHours: number | null = null;
+  let sunriseUtcHours: number | null = null;
+  let sunsetUtcHours: number | null = null;
+  let sunriseAzimuthDeg: number | null = null;
+  let sunsetAzimuthDeg: number | null = null;
+
+  if (cosH0 <= -1) {
+    regime = 'polar-day';
+    daylightHours = 24;
+  } else if (cosH0 >= 1) {
+    regime = 'polar-night';
+    daylightHours = 0;
+  } else {
+    const H0Rad = Math.acos(cosH0);
+    const halfDayHours = (H0Rad * RAD2DEG) / 15;
+    daylightHours = halfDayHours * 2;
+    sunriseLocalSolarHours = 12 - halfDayHours;
+    sunsetLocalSolarHours = 12 + halfDayHours;
+    sunriseUtcHours = normalizeHours(solarNoonUtcHours - halfDayHours);
+    sunsetUtcHours = normalizeHours(solarNoonUtcHours + halfDayHours);
+
+    const cosAzRise = clamp((Math.sin(delta) - Math.sin(phi) * sinHorizon) / (Math.cos(phi) * Math.cos(-0.833 * DEG2RAD)), -1, 1);
+    sunriseAzimuthDeg = Math.acos(cosAzRise) * RAD2DEG;
+    sunsetAzimuthDeg = 360 - sunriseAzimuthDeg;
+  }
+
+  // Sample 96 points (every 15 min of local solar day) to build smooth twilight strip segments
+  const steps = 96;
+  const twilightSegments: DaySummary['twilightSegments'] = [];
+  for (let i = 0; i < steps; i++) {
+    const hStart = (i / steps) * 24;
+    const hMid = ((i + 0.5) / steps) * 24;
+    const H = (hMid - 12) * 15 * DEG2RAD;
+    const sinAlt = clamp(Math.sin(phi) * Math.sin(delta) + Math.cos(phi) * Math.cos(delta) * Math.cos(H), -1, 1);
+    const altDeg = Math.asin(sinAlt) * RAD2DEG;
+    const { phase } = classifyTwilightPhase(altDeg);
+    const prev = twilightSegments[twilightSegments.length - 1];
+    if (prev && prev.phase === phase) {
+      prev.endHour = ((i + 1) / steps) * 24;
+    } else {
+      twilightSegments.push({
+        startHour: hStart,
+        endHour: ((i + 1) / steps) * 24,
+        phase,
+      });
+    }
+  }
+
+  return {
+    daylightHours,
+    nightHours: 24 - daylightHours,
+    regime,
+    sunriseLocalSolarHours,
+    sunsetLocalSolarHours,
+    sunriseUtcHours,
+    sunsetUtcHours,
+    solarNoonUtcHours,
+    solarNoonAltitudeDeg,
+    solarMidnightAltitudeDeg,
+    sunriseAzimuthDeg,
+    sunsetAzimuthDeg,
+    twilightSegments,
+  };
+}
+
+/**
+ * Sample the full 24-hour apparent Sun path across the local sky dome for a given day.
+ */
+export function computeDailySunPath(
+  dayOfYear: number,
+  latitudeDeg: number,
+  longitudeDeg: number,
+  obliquityDeg: number = EARTH_DEFAULT_OBLIQUITY_DEG,
+  eccentricity: number = EARTH_ECCENTRICITY,
+  samples = 96,
+): SunPathPoint[] {
+  const approxNoonUtc = normalizeHours(12 - longitudeDeg / 15);
+  const orb = computeOrbitalState(dayOfYear, approxNoonUtc, obliquityDeg, eccentricity);
+  const phi = clamp(latitudeDeg, -89.999, 89.999) * DEG2RAD;
+  const delta = orb.solarDeclinationDeg * DEG2RAD;
+
+  const pts: SunPathPoint[] = [];
+  for (let i = 0; i <= samples; i++) {
+    const localSolarHour = (i / samples) * 24;
+    const H = (localSolarHour - 12) * 15 * DEG2RAD;
+    const sinAlt = clamp(Math.sin(phi) * Math.sin(delta) + Math.cos(phi) * Math.cos(delta) * Math.cos(H), -1, 1);
+    const altitudeDeg = Math.asin(sinAlt) * RAD2DEG;
+    const sinAzNum = -Math.cos(delta) * Math.sin(H);
+    const cosAzNum = Math.sin(delta) * Math.cos(phi) - Math.cos(delta) * Math.sin(phi) * Math.cos(H);
+    const azimuthDeg = normalizeDeg(Math.atan2(sinAzNum, cosAzNum) * RAD2DEG);
+    const utcHour = normalizeHours(localSolarHour - longitudeDeg / 15 - orb.equationOfTimeMin / 60);
+
+    pts.push({
+      localSolarHour,
+      utcHour,
+      altitudeDeg,
+      azimuthDeg,
+      skyPos: altAzToSkyVec3(altitudeDeg, azimuthDeg),
+    });
+  }
+  return pts;
+}
+
+/**
+ * Compute the Solar Analemma (the figure-8 path the Sun traces at the exact same
+ * mean clock hour across all 365 days of the year).
+ */
+export function computeSolarAnalemma(
+  localMeanHour: number,
+  latitudeDeg: number,
+  longitudeDeg: number,
+  obliquityDeg: number = EARTH_DEFAULT_OBLIQUITY_DEG,
+  eccentricity: number = EARTH_ECCENTRICITY,
+  samples = 73,
+): AnalemmaPoint[] {
+  const utcHour = normalizeHours(localMeanHour - longitudeDeg / 15);
+  const points: AnalemmaPoint[] = [];
+  for (let i = 0; i <= samples; i++) {
+    const doy = 1 + (i / samples) * DAYS_IN_YEAR;
+    const orb = computeOrbitalState(doy, utcHour, obliquityDeg, eccentricity);
+    const local = computeLocalSolarState(orb, latitudeDeg, longitudeDeg);
+    points.push({
+      dayOfYear: doy,
+      altitudeDeg: local.altitudeDeg,
+      azimuthDeg: local.azimuthDeg,
+      skyPos: altAzToSkyVec3(local.altitudeDeg, local.azimuthDeg),
+    });
+  }
+  return points;
+}
+
+/**
+ * Compute 365-day annual daylight & solar noon profile for the annual curve chart.
+ */
+export function computeAnnualProfile(
+  latitudeDeg: number,
+  longitudeDeg: number,
+  obliquityDeg: number = EARTH_DEFAULT_OBLIQUITY_DEG,
+  eccentricity: number = EARTH_ECCENTRICITY,
+  stepDays = 3,
+): AnnualDayPoint[] {
+  const result: AnnualDayPoint[] = [];
+  for (let doy = 1; doy <= DAYS_IN_YEAR + 1; doy += stepDays) {
+    const clampedDoy = Math.min(doy, DAYS_IN_YEAR);
+    const orb = computeOrbitalState(clampedDoy, 12, obliquityDeg, eccentricity);
+    const sum = computeDaySummary(clampedDoy, latitudeDeg, longitudeDeg, obliquityDeg, eccentricity);
+    result.push({
+      dayOfYear: clampedDoy,
+      daylightHours: sum.daylightHours,
+      noonAltitudeDeg: sum.solarNoonAltitudeDeg,
+      declinationDeg: orb.solarDeclinationDeg,
+      distanceAU: orb.distanceAU,
+    });
+  }
+  return result;
+}
+
+/**
+ * Convert geographic (latitudeDeg, longitudeDeg) to local 3D point on a unit sphere
+ * matching Three.js SphereGeometry UV mapping (u=0 -> -180°, u=0.5 -> 0°, u=1 -> +180°).
+ */
+export function latLonToSphereVec3(latitudeDeg: number, longitudeDeg: number, radius = 1): Vec3 {
+  const lat = latitudeDeg * DEG2RAD;
+  const lon = longitudeDeg * DEG2RAD;
+  const cosLat = Math.cos(lat);
+  return {
+    x: radius * cosLat * Math.cos(lon),
+    y: radius * Math.sin(lat),
+    z: -radius * cosLat * Math.sin(lon),
+  };
+}
+
+/**
+ * Inverse of latLonToSphereVec3: convert local point on Earth sphere to (latitudeDeg, longitudeDeg).
+ */
+export function sphereVec3ToLatLon(v: Vec3): { latitudeDeg: number; longitudeDeg: number } {
+  const len = Math.hypot(v.x, v.y, v.z) || 1;
+  const nx = v.x / len;
+  const ny = clamp(v.y / len, -1, 1);
+  const nz = v.z / len;
+  const latitudeDeg = Math.asin(ny) * RAD2DEG;
+  const longitudeDeg = Math.atan2(-nz, nx) * RAD2DEG;
+  return { latitudeDeg, longitudeDeg };
+}
+
+/**
+ * Compute world-space unit zenith vector of a geographic spot (lat, lon) on the tilted, rotating Earth.
+ * Useful for verifying 3D WebGL geometry matches analytical solar elevation!
+ */
+export function observerZenithWorld(orbital: OrbitalState, latitudeDeg: number, longitudeDeg: number): Vec3 {
+  const local = latLonToSphereVec3(latitudeDeg, longitudeDeg, 1);
+  // 1) Rotate around Y by earthSpinRotationRad
+  const cosG = Math.cos(orbital.earthSpinRotationRad);
+  const sinG = Math.sin(orbital.earthSpinRotationRad);
+  const rx = local.x * cosG + local.z * sinG;
+  const ry = local.y;
+  const rz = -local.x * sinG + local.z * cosG;
+
+  // 2) Rotate around X by -obliquityRad
+  const eps = orbital.obliquityDeg * DEG2RAD;
+  const cosE = Math.cos(-eps);
+  const sinE = Math.sin(-eps);
+  return {
+    x: rx,
+    y: ry * cosE - rz * sinE,
+    z: ry * sinE + rz * cosE,
+  };
+}
+
+/**
+ * Format 1-based dayOfYear (1..365.999) into human-readable calendar date ("Jun 21").
+ */
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_LENGTHS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+export function formatDayOfYear(dayOfYear: number): { month: string; monthIndex: number; day: number; label: string } {
+  const d = ((Math.floor(dayOfYear) - 1) % DAYS_IN_YEAR + DAYS_IN_YEAR) % DAYS_IN_YEAR;
+  let rem = d;
+  for (let m = 0; m < 12; m++) {
+    if (rem < MONTH_LENGTHS[m]) {
+      return {
+        month: MONTH_NAMES[m],
+        monthIndex: m,
+        day: rem + 1,
+        label: `${MONTH_NAMES[m]} ${rem + 1}`,
+      };
+    }
+    rem -= MONTH_LENGTHS[m];
+  }
+  return { month: 'Dec', monthIndex: 11, day: 31, label: 'Dec 31' };
+}
+
+export function formatHoursHHMM(hours: number | null): string {
+  if (hours === null || !Number.isFinite(hours)) return '—';
+  const norm = normalizeHours(hours);
+  const totalMin = Math.round(norm * 60) % (24 * 60);
+  const hh = Math.floor(totalMin / 60);
+  const mm = totalMin % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export function formatDurationHM(hours: number): string {
+  const clamped = clamp(hours, 0, 24);
+  const totalMin = Math.round(clamped * 60);
+  const hh = Math.floor(totalMin / 60);
+  const mm = totalMin % 60;
+  if (hh === 24) return '24h 00m';
+  return `${hh}h ${String(mm).padStart(2, '0')}m`;
+}
+
+export function formatLatLon(lat: number, lon: number): string {
+  const latDir = lat >= 0 ? 'N' : 'S';
+  const lonDir = lon >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(1)}°${latDir}, ${Math.abs(lon).toFixed(1)}°${lonDir}`;
+}
+
+export function azimuthToCompass(azDeg: number): string {
+  const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  const idx = Math.round(normalizeDeg(azDeg) / 22.5) % 16;
+  return dirs[idx];
+}

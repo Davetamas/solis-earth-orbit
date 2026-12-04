@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import {
+  APHELION_DOY,
+  DECEMBER_SOLSTICE_DOY,
+  JUNE_SOLSTICE_DOY,
+  MARCH_EQUINOX_DOY,
+  PERIHELION_DOY,
+  SEPTEMBER_EQUINOX_DOY,
+  computeAnnualProfile,
+  computeDaySummary,
+  computeLocalSolarState,
+  computeOrbitalState,
+  latLonToSphereVec3,
+  observerZenithWorld,
+  sphereVec3ToLatLon,
+} from './engine';
+
+describe('Solis Astronomical Physics Engine', () => {
+  it('computes accurate solar declination on solstices and equinoxes', () => {
+    const marEq = computeOrbitalState(MARCH_EQUINOX_DOY, 12);
+    const junSol = computeOrbitalState(JUNE_SOLSTICE_DOY, 12);
+    const sepEq = computeOrbitalState(SEPTEMBER_EQUINOX_DOY, 12);
+    const decSol = computeOrbitalState(DECEMBER_SOLSTICE_DOY, 12);
+
+    expect(Math.abs(marEq.solarDeclinationDeg)).toBeLessThan(0.5);
+    expect(junSol.solarDeclinationDeg).toBeCloseTo(23.44, 1);
+    expect(Math.abs(sepEq.solarDeclinationDeg)).toBeLessThan(0.5);
+    expect(decSol.solarDeclinationDeg).toBeCloseTo(-23.44, 1);
+  });
+
+  it('places perihelion near Jan 3 (~0.983 AU) and aphelion near Jul 4 (~1.017 AU)', () => {
+    const peri = computeOrbitalState(PERIHELION_DOY, 12);
+    const aph = computeOrbitalState(APHELION_DOY, 12);
+
+    expect(peri.distanceAU).toBeCloseTo(0.9833, 3);
+    expect(aph.distanceAU).toBeCloseTo(1.0167, 3);
+    expect(peri.orbitalSpeedKmS).toBeGreaterThan(aph.orbitalSpeedKmS);
+  });
+
+  it('aligns 3D world-space observer zenith dot Sun direction identically with analytical solar elevation', () => {
+    const testCases = [
+      { doy: MARCH_EQUINOX_DOY, utc: 12, lat: 51.5, lon: 0 },
+      { doy: JUNE_SOLSTICE_DOY, utc: 4.5, lat: 35.68, lon: 139.65 },
+      { doy: DECEMBER_SOLSTICE_DOY, utc: 17.25, lat: -33.87, lon: 151.21 },
+      { doy: 125, utc: 21.0, lat: 69.65, lon: 18.96 },
+      { doy: 290, utc: 8.3, lat: -0.18, lon: -78.47 },
+    ];
+
+    for (const tc of testCases) {
+      const orb = computeOrbitalState(tc.doy, tc.utc);
+      const local = computeLocalSolarState(orb, tc.lat, tc.lon);
+      const zenith = observerZenithWorld(orb, tc.lat, tc.lon);
+      const dot =
+        zenith.x * orb.sunDirectionWorld.x +
+        zenith.y * orb.sunDirectionWorld.y +
+        zenith.z * orb.sunDirectionWorld.z;
+      const altFrom3D = Math.asin(Math.max(-1, Math.min(1, dot))) * (180 / Math.PI);
+
+      expect(altFrom3D).toBeCloseTo(local.altitudeDeg, 4);
+    }
+  });
+
+  it('produces Midnight Sun (24h) in June and Polar Night (0h) in December at Tromsø (69.65°N)', () => {
+    const junTromso = computeDaySummary(JUNE_SOLSTICE_DOY, 69.65, 18.96);
+    const decTromso = computeDaySummary(DECEMBER_SOLSTICE_DOY, 69.65, 18.96);
+
+    expect(junTromso.regime).toBe('polar-day');
+    expect(junTromso.daylightHours).toBe(24);
+    expect(decTromso.regime).toBe('polar-night');
+    expect(decTromso.daylightHours).toBe(0);
+  });
+
+  it('flips seasons properly between Northern and Southern Hemispheres', () => {
+    const nyJune = computeDaySummary(JUNE_SOLSTICE_DOY, 40.71, -74.0);
+    const sydneyJune = computeDaySummary(JUNE_SOLSTICE_DOY, -33.87, 151.21);
+    const sydneyDec = computeDaySummary(DECEMBER_SOLSTICE_DOY, -33.87, 151.21);
+
+    expect(nyJune.daylightHours).toBeGreaterThan(14.5);
+    expect(sydneyJune.daylightHours).toBeLessThan(10.5);
+    expect(sydneyDec.daylightHours).toBeGreaterThan(14.0);
+
+    // At solar noon in Sydney (33.87°S), Sun is in the NORTH (~0°/360° azimuth)
+    const orbNoonSyd = computeOrbitalState(JUNE_SOLSTICE_DOY, 2.0); // ~12:00 local at 151°E
+    const sydLocal = computeLocalSolarState(orbNoonSyd, -33.87, 151.21);
+    const distFromNorth = Math.min(sydLocal.azimuthDeg, 360 - sydLocal.azimuthDeg);
+    expect(distFromNorth).toBeLessThan(10);
+  });
+
+  it('eliminates seasonal daylight variation when obliquity is set to 0°', () => {
+    const junZeroTilt = computeDaySummary(JUNE_SOLSTICE_DOY, 55, 10, 0);
+    const decZeroTilt = computeDaySummary(DECEMBER_SOLSTICE_DOY, 55, 10, 0);
+
+    expect(Math.abs(junZeroTilt.daylightHours - decZeroTilt.daylightHours)).toBeLessThan(0.05);
+    expect(junZeroTilt.solarNoonAltitudeDeg).toBeCloseTo(35, 1);
+  });
+
+  it('round-trips lat/lon <-> 3D unit sphere coordinates accurately', () => {
+    const pts = [
+      { lat: 47.5, lon: 19.04 },
+      { lat: -33.87, lon: 151.21 },
+      { lat: 40.71, lon: -74.01 },
+      { lat: -54.8, lon: -68.3 },
+      { lat: 0, lon: 0 },
+    ];
+    for (const p of pts) {
+      const v = latLonToSphereVec3(p.lat, p.lon);
+      const back = sphereVec3ToLatLon(v);
+      expect(back.latitudeDeg).toBeCloseTo(p.lat, 5);
+      expect(back.longitudeDeg).toBeCloseTo(p.lon, 5);
+    }
+  });
+
+  it('generates valid annual profile across 365 days', () => {
+    const profile = computeAnnualProfile(47.5, 19.04);
+    expect(profile.length).toBeGreaterThan(100);
+    const minDay = Math.min(...profile.map((p) => p.daylightHours));
+    const maxDay = Math.max(...profile.map((p) => p.daylightHours));
+    expect(minDay).toBeGreaterThan(7.5);
+    expect(minDay).toBeLessThan(9.0);
+    expect(maxDay).toBeGreaterThan(15.5);
+    expect(maxDay).toBeLessThan(16.5);
+  });
+});
