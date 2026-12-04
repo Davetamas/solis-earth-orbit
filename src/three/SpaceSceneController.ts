@@ -841,8 +841,10 @@ export class SpaceSceneController {
     if (mode === 'orbit') {
       const aspect = Math.max(this.camera.aspect || 1.1, 0.72);
       const zoomFactor = Math.max(1.12, 1.56 / aspect);
-      this.desiredTarget.set(0, -2.2, 2.0);
-      this.desiredCamPos.set(5 * zoomFactor, 39 * zoomFactor, 54 * zoomFactor);
+      // View perpendicular to Earth's YZ axial-tilt plane (from +X side) so June Solstice sits LEFT,
+      // Dec Solstice sits RIGHT, and the 23.4° Polaris axis tilts identically 23.4° right all year with zero foreshortening!
+      this.desiredTarget.set(-2.0, -2.2, 0);
+      this.desiredCamPos.set(55 * zoomFactor, 37 * zoomFactor, 3 * zoomFactor);
     } else if (mode === 'earth') {
       const side = new THREE.Vector3(-sunDir.z, 0, sunDir.x).normalize();
       const offset = sunDir

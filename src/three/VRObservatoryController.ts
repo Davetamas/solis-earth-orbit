@@ -1095,7 +1095,9 @@ export class VRObservatoryController {
 
     // Update Earth position & orientation
     if (this.vrMode === 'orrery') {
-      this.orreryRoot.rotation.y = 0;
+      // Rotate orrery -90° around Y so June Solstice sits LEFT, Dec Solstice sits RIGHT,
+      // and Earth's 23.4° Polaris axis leans unmistakably 23.4° right with zero foreshortening!
+      this.orreryRoot.rotation.y = -Math.PI / 2;
       this.earthCarrier.position.set(
         orbital.earthPositionAU.x * ORRERY_ORBIT_R,
         0,
