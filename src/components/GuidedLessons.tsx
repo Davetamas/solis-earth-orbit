@@ -6,6 +6,7 @@ import {
   MARCH_EQUINOX_DOY,
   PERIHELION_DOY,
 } from '../astronomy/engine';
+import { LESSON_COPY, useI18n } from '../i18n';
 import type { SpaceCameraMode } from '../three/SpaceSceneController';
 import { SolsticeShiftExplorer } from './SolsticeShiftExplorer';
 
@@ -251,7 +252,9 @@ export function GuidedLessons({
   onSelectStep,
   onClose,
 }: Props) {
+  const { lang, t } = useI18n();
   const step = GUIDED_LESSONS[activeIndex];
+  const localized = LESSON_COPY[lang][step.id] ?? step;
   const isFirst = activeIndex === 0;
   const isLast = activeIndex === GUIDED_LESSONS.length - 1;
 
@@ -263,16 +266,16 @@ export function GuidedLessons({
       <div className="lesson-card-top">
         <div className="lesson-badge">
           <BookOpen size={13} aria-hidden="true" />
-          <span>{step.tag}</span>
+          <span>{localized.tag}</span>
         </div>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close learning guide">
+        <button type="button" className="icon-btn" onClick={onClose} aria-label={t.closeGuideAria}>
           <X size={15} aria-hidden="true" />
         </button>
       </div>
 
-      <h3 className="lesson-title">{step.title}</h3>
-      <p className="lesson-body">{step.body}</p>
-      <p className="lesson-takeaway">{step.takeaway}</p>
+      <h3 className="lesson-title">{localized.title}</h3>
+      <p className="lesson-body">{localized.body}</p>
+      <p className="lesson-takeaway">{localized.takeaway}</p>
 
       {step.interactiveWidget === 'solstice-shift' && (
         <SolsticeShiftExplorer
@@ -289,7 +292,7 @@ export function GuidedLessons({
 
       <div className="lesson-experiment">
         <Sparkles size={14} aria-hidden="true" className="icon-gold" />
-        <span>{step.experiment}</span>
+        <span>{localized.experiment}</span>
       </div>
 
       <div className="lesson-nav">
@@ -300,21 +303,24 @@ export function GuidedLessons({
           onClick={() => onSelectStep(activeIndex - 1)}
         >
           <ChevronLeft size={15} aria-hidden="true" />
-          <span>Prev</span>
+          <span>{t.prev}</span>
         </button>
 
         <div className="lesson-dots" role="tablist" aria-label="Lesson chapters">
-          {GUIDED_LESSONS.map((l, idx) => (
-            <button
-              key={l.id}
-              type="button"
-              role="tab"
-              aria-selected={idx === activeIndex}
-              aria-label={`Chapter ${idx + 1}: ${l.title}`}
-              className={`lesson-dot ${idx === activeIndex ? 'is-active' : ''}`}
-              onClick={() => onSelectStep(idx)}
-            />
-          ))}
+          {GUIDED_LESSONS.map((l, idx) => {
+            const locL = LESSON_COPY[lang][l.id] ?? l;
+            return (
+              <button
+                key={l.id}
+                type="button"
+                role="tab"
+                aria-selected={idx === activeIndex}
+                aria-label={`${idx + 1}: ${locL.title}`}
+                className={`lesson-dot ${idx === activeIndex ? 'is-active' : ''}`}
+                onClick={() => onSelectStep(idx)}
+              />
+            );
+          })}
         </div>
 
         <button
@@ -322,7 +328,7 @@ export function GuidedLessons({
           className="lesson-nav-btn is-primary"
           onClick={() => (isLast ? onClose() : onSelectStep(activeIndex + 1))}
         >
-          <span>{isLast ? 'Explore Free' : 'Next'}</span>
+          <span>{isLast ? t.exploreFree : t.next}</span>
           {!isLast && <ChevronRight size={15} aria-hidden="true" />}
         </button>
       </div>

@@ -5,11 +5,16 @@ import {
   JUNE_SOLSTICE_DOY,
   computeAnnualProfile,
   computeSolsticeShiftWindow,
-  formatDayOfYear,
-  formatDurationHM,
   formatHoursHHMM,
   type SolsticeShiftPoint,
 } from '../astronomy/engine';
+import {
+  MONTH_TICKS_CURTAIN,
+  formatDateLocalized,
+  formatDurationLocalized,
+  translateLocationName,
+  useI18n,
+} from '../i18n';
 
 interface Props {
   latitude: number;
@@ -49,6 +54,7 @@ export function SolsticeShiftExplorer({
   onSelectDay,
   onUseMidLatitude,
 }: Props) {
+  const { lang, t } = useI18n();
   const [view, setView] = useState<ExplorerView>('dec');
   const [driftAmount, setDriftAmount] = useState<number>(1.0); // 0 = Ideal 24h symmetric sun, 1 = Real Earth
   const svgRef = useRef<SVGSVGElement>(null);
@@ -290,13 +296,15 @@ export function SolsticeShiftExplorer({
     onSelectDay(1 + t * (DAYS_IN_YEAR - 1));
   };
 
-  const leftTitle = win.isWinterForObserver ? 'Earliest Set' : 'Earliest Rise';
-  const centerTitle = win.isWinterForObserver ? 'Shortest Day' : 'Longest Day';
-  const rightTitle = win.isWinterForObserver ? 'Latest Rise' : 'Latest Set';
+  const leftTitle = win.isWinterForObserver ? t.earliestSet : t.earliestRise;
+  const centerTitle = win.isWinterForObserver ? t.shortestDay : t.longestDay;
+  const rightTitle = win.isWinterForObserver ? t.latestRise : t.latestSet;
 
   const leftMs = shearedData.leftExtreme;
   const centerMs = shearedData.solsticeRow;
   const rightMs = shearedData.rightExtreme;
+  const displayCity = translateLocationName(locationName, lang);
+  const hourUnit = lang === 'hu' ? 'ó' : 'h';
 
   const solsticeRowIdx = shearedData.rows.findIndex((r) => r.raw.offsetDays === win.solsticeDay.offsetDays);
   const leftMsIdx = leftMs ? shearedData.rows.indexOf(leftMs) : -1;
@@ -317,7 +325,7 @@ export function SolsticeShiftExplorer({
               onSelectDay(DECEMBER_SOLSTICE_DOY);
             }}
           >
-            Dec Zoom
+            {t.decZoom}
           </button>
           <button
             type="button"
@@ -329,7 +337,7 @@ export function SolsticeShiftExplorer({
               onSelectDay(JUNE_SOLSTICE_DOY);
             }}
           >
-            Jun Zoom
+            {t.junZoom}
           </button>
           <button
             type="button"
@@ -338,11 +346,11 @@ export function SolsticeShiftExplorer({
             className={`mini-tab ${view === 'year' ? 'is-active' : ''}`}
             onClick={() => setView('year')}
           >
-            Full Year
+            {t.fullYear}
           </button>
         </div>
         <span className="solstice-city-tag">
-          {locationName} · {win.tzLabel}
+          {displayCity} · {win.tzLabel}
         </span>
       </div>
 
@@ -350,9 +358,9 @@ export function SolsticeShiftExplorer({
         /* ============ FULL-YEAR 24-HOUR SUNRISE & SUNSET DAYLIGHT CURTAIN ============ */
         <>
           <div className="year-curtain-readout">
-            <strong className="mono-val">{formatDayOfYear(dayOfYear).label}</strong>
+            <strong className="mono-val">{formatDateLocalized(dayOfYear, lang)}</strong>
             <span className="mono-dim">
-              Rise{' '}
+              {t.riseShort}{' '}
               <b className="txt-dusk">
                 {activeAnnualPoint?.sunriseClockHours != null
                   ? formatHoursHHMM(activeAnnualPoint.sunriseClockHours)
@@ -360,10 +368,11 @@ export function SolsticeShiftExplorer({
               </b>
             </span>
             <span className="mono-dim">
-              Noon <b className="txt-white">{activeAnnualPoint ? formatHoursHHMM(activeAnnualPoint.noonClockHours) : '—'}</b>
+              {t.noonShort}{' '}
+              <b className="txt-white">{activeAnnualPoint ? formatHoursHHMM(activeAnnualPoint.noonClockHours) : '—'}</b>
             </span>
             <span className="mono-dim">
-              Set{' '}
+              {t.setShort}{' '}
               <b className="txt-sun">
                 {activeAnnualPoint?.sunsetClockHours != null
                   ? formatHoursHHMM(activeAnnualPoint.sunsetClockHours)
@@ -418,7 +427,8 @@ export function SolsticeShiftExplorer({
                   fontSize="7.8"
                   fontFamily="SF Mono, JetBrains Mono, monospace"
                 >
-                  {String(hr).padStart(2, '0')}h
+                  {String(hr).padStart(2, '0')}
+                  {hourUnit}
                 </text>
               </g>
             ))}
@@ -443,13 +453,13 @@ export function SolsticeShiftExplorer({
 
             {/* Direct curve labels */}
             <text x={xOfYearDay(172)} y={yOfClockHour(21.7)} textAnchor="middle" fill="#f5a623" fontSize="7.6" fontWeight="600">
-              Sunset
+              {t.sunset}
             </text>
             <text x={xOfYearDay(172)} y={yOfClockHour(13.4)} textAnchor="middle" fill="#e4e4e7" fontSize="7.2">
-              Solar Noon
+              {t.solarNoon}
             </text>
             <text x={xOfYearDay(172)} y={yOfClockHour(2.7)} textAnchor="middle" fill="#e8795e" fontSize="7.6" fontWeight="600">
-              Sunrise
+              {t.sunrise}
             </text>
 
             {/* Current Day vertical playhead */}
@@ -464,43 +474,38 @@ export function SolsticeShiftExplorer({
             <circle cx={xOfYearDay(dayOfYear)} cy={yPadT + 2} r="2.6" fill="#f5f5f7" />
 
             {/* Month labels */}
-            {[
-              { l: 'Jan', d: 15 },
-              { l: 'Mar', d: 74 },
-              { l: 'May', d: 135 },
-              { l: 'Jul', d: 196 },
-              { l: 'Sep', d: 258 },
-              { l: 'Nov', d: 319 },
-            ].map((m) => (
+            {MONTH_TICKS_CURTAIN[lang].map((m) => (
               <text
-                key={m.l}
-                x={xOfYearDay(m.d)}
+                key={m.doy}
+                x={xOfYearDay(m.doy)}
                 y={yH - 5}
                 textAnchor="middle"
                 fill="#71717a"
                 fontSize="7.8"
                 fontFamily="SF Mono, JetBrains Mono, monospace"
               >
-                {m.l}
+                {m.label}
               </text>
             ))}
           </svg>
 
           <p className="hourglass-caption">
-            Drag anywhere across the year to see the golden daylight band swell in summer and pinch in winter. Notice the
-            dashed <strong>Solar Noon</strong> spine wiggles up and down — click <strong>Dec Zoom</strong> to see how
-            that wiggle tilts the winter pinch!
+            {t.yearCaption1}
+            <strong>{t.solarNoon}</strong>
+            {t.yearCaption2}
+            <strong>{t.decZoom}</strong>
+            {t.yearCaption3}
           </p>
         </>
       ) : !win.hasNormalSunEvents || !hourglassPaths ? (
         <div className="solstice-polar-fallback">
           <p>
-            <strong>{locationName}</strong> has {win.solsticeDay.daylightHours > 12 ? '24h Midnight Sun' : 'Polar Night'}{' '}
-            around this solstice, so there is no daily sunrise/sunset edge to shear.
+            <strong>{displayCity}</strong> {t.polarFallback1}{' '}
+            {win.solsticeDay.daylightHours > 12 ? t.polarFallbackDay : t.polarFallbackNight} {t.polarFallback2}
           </p>
           {onUseMidLatitude && (
             <button type="button" className="chip-btn" onClick={onUseMidLatitude}>
-              View in Budapest (47.5°N)
+              {t.viewInBudapest}
             </button>
           )}
         </div>
@@ -519,7 +524,7 @@ export function SolsticeShiftExplorer({
                   <i className="dot dot-gold" aria-hidden="true" />
                   {leftTitle}
                 </span>
-                <strong className="mono-val">{leftMs.raw.dateLabel}</strong>
+                <strong className="mono-val">{formatDateLocalized(leftMs.raw.dayOfYear, lang)}</strong>
                 <small className="mono-dim">
                   {formatHoursHHMM(win.isWinterForObserver ? leftMs.sunsetH : leftMs.sunriseH)}
                 </small>
@@ -536,8 +541,8 @@ export function SolsticeShiftExplorer({
                   <i className="dot dot-white" aria-hidden="true" />
                   {centerTitle}
                 </span>
-                <strong className="mono-val">{centerMs.raw.dateLabel}</strong>
-                <small className="mono-dim">{formatDurationHM(centerMs.raw.daylightHours)}</small>
+                <strong className="mono-val">{formatDateLocalized(centerMs.raw.dayOfYear, lang)}</strong>
+                <small className="mono-dim">{formatDurationLocalized(centerMs.raw.daylightHours, lang)}</small>
               </button>
             )}
 
@@ -551,7 +556,7 @@ export function SolsticeShiftExplorer({
                   <i className="dot dot-dusk" aria-hidden="true" />
                   {rightTitle}
                 </span>
-                <strong className="mono-val">{rightMs.raw.dateLabel}</strong>
+                <strong className="mono-val">{formatDateLocalized(rightMs.raw.dayOfYear, lang)}</strong>
                 <small className="mono-dim">
                   {formatHoursHHMM(win.isWinterForObserver ? rightMs.sunriseH : rightMs.sunsetH)}
                 </small>
@@ -591,13 +596,13 @@ export function SolsticeShiftExplorer({
 
             {/* Column headers (left -> right = earlier -> later clock time) */}
             <text x={col1X + colW / 2} y={11} textAnchor="middle" fill="#e8795e" fontSize="8" fontWeight="600">
-              SUNRISE →
+              {t.colSunrise}
             </text>
             <text x={col2X + colW / 2} y={11} textAnchor="middle" fill="#f5f5f7" fontSize="8" fontWeight="600">
-              SOLAR NOON →
+              {t.colNoon}
             </text>
             <text x={col3X + colW / 2} y={11} textAnchor="middle" fill="#f5a623" fontSize="8" fontWeight="600">
-              SUNSET →
+              {t.colSunset}
             </text>
 
             {/* Dark night backdrop for all 3 columns */}
@@ -719,7 +724,7 @@ export function SolsticeShiftExplorer({
                     fontWeight={isKey ? '600' : '400'}
                     fontFamily="SF Mono, JetBrains Mono, monospace"
                   >
-                    {row.raw.dateLabel}
+                    {formatDateLocalized(row.raw.dayOfYear, lang)}
                   </text>
                 );
               })}
@@ -733,7 +738,7 @@ export function SolsticeShiftExplorer({
                 className={`drift-preset-pill ${driftAmount < 0.05 ? 'is-active' : ''}`}
                 onClick={() => setDriftAmount(0)}
               >
-                Ideal 24h (No Drift)
+                {t.ideal24h}
               </button>
               <span className="mono-dim">{Math.round(driftAmount * 100)}%</span>
               <button
@@ -741,8 +746,9 @@ export function SolsticeShiftExplorer({
                 className={`drift-preset-pill ${driftAmount > 0.95 ? 'is-active' : ''}`}
                 onClick={() => setDriftAmount(1)}
               >
-                Real Earth ({shearedData.totalNoonShiftMin >= 0 ? '+' : ''}
-                {shearedData.totalNoonShiftMin}m)
+                {t.realEarth} ({shearedData.totalNoonShiftMin >= 0 ? '+' : ''}
+                {shearedData.totalNoonShiftMin}
+                {t.minSuffix})
               </button>
             </div>
 
@@ -761,25 +767,26 @@ export function SolsticeShiftExplorer({
             <p className="hourglass-caption">
               {driftAmount < 0.12 ? (
                 <>
-                  <strong>Perfect symmetry:</strong> With no clock drift, Solar Noon stays straight vertical and{' '}
-                  <strong>{centerMs?.raw.dateLabel}</strong> is simultaneously {leftTitle}, {centerTitle}, and{' '}
-                  {rightTitle}.
+                  <strong>{t.symCap1}</strong> {t.symCap2}{' '}
+                  <strong>{centerMs ? formatDateLocalized(centerMs.raw.dayOfYear, lang) : ''}</strong> {t.symCap3}{' '}
+                  {leftTitle}, {centerTitle}, {t.symCapAnd} {rightTitle}.
                 </>
               ) : driftAmount > 0.88 ? (
                 <>
-                  <strong>Real Earth leans right:</strong> Solar Noon slides{' '}
+                  <strong>{t.realCap1}</strong> {t.realCap2}{' '}
                   <strong>
                     {shearedData.totalNoonShiftMin >= 0 ? '+' : ''}
-                    {shearedData.totalNoonShiftMin} min later
+                    {shearedData.totalNoonShiftMin} {t.realCapLater}
                   </strong>
-                  , tilting the golden hourglass — pushing <strong>{leftTitle}</strong> up to{' '}
-                  <strong>{leftMs?.raw.dateLabel}</strong> and <strong>{rightTitle}</strong> down to{' '}
-                  <strong>{rightMs?.raw.dateLabel}</strong>!
+                  {t.realCap3} <strong>{leftTitle}</strong> {t.realCapUpTo}{' '}
+                  <strong>{leftMs ? formatDateLocalized(leftMs.raw.dayOfYear, lang) : ''}</strong>{' '}
+                  {lang === 'hu' ? 'és a(z)' : 'and'} <strong>{rightTitle}</strong> {t.realCapDownTo}{' '}
+                  <strong>{rightMs ? formatDateLocalized(rightMs.raw.dayOfYear, lang) : ''}</strong>!
                 </>
               ) : (
                 <>
-                  <strong>Watch the dots slide!</strong> Every day has the exact same daylight length — tilting Solar
-                  Noon sideways shifts the pinch points off <strong>{centerMs?.raw.dateLabel}</strong>.
+                  <strong>{t.midCap1}</strong> {t.midCap2}{' '}
+                  <strong>{centerMs ? formatDateLocalized(centerMs.raw.dayOfYear, lang) : ''}</strong>.
                 </>
               )}
             </p>

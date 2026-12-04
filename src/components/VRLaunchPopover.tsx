@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy, Glasses, MonitorPlay, Sparkles, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 interface Props {
   open: boolean;
@@ -20,6 +21,7 @@ export function VRLaunchPopover({
   onEnterHeadsetVR,
   onEnterDesktopPreview,
 }: Props) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
 
   if (!open) return null;
@@ -39,7 +41,7 @@ export function VRLaunchPopover({
       <div className="panel-header">
         <div className="panel-title-group">
           <Glasses size={17} aria-hidden="true" className="icon-cyan" />
-          <h2>Solis VR Experience (WebXR)</h2>
+          <h2>{t.vrPopoverTitle}</h2>
         </div>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close VR menu">
           <X size={16} aria-hidden="true" />
@@ -48,11 +50,7 @@ export function VRLaunchPopover({
 
       <div className={`vr-status-banner ${xrSupported ? 'is-ready' : ''}`}>
         <span className={`dot ${xrSupported ? 'dot-emerald' : 'dot-gold'}`} aria-hidden="true" />
-        <span>
-          {xrSupported
-            ? 'WebXR VR headset detected — ready for stereoscopic immersive VR!'
-            : 'No WebXR headset detected on this browser — preview the VR room below or open the HTTPS link in your headset.'}
-        </span>
+        <span>{xrSupported ? t.vrReady : t.vrNotDetected}</span>
       </div>
 
       {vrError && (
@@ -65,50 +63,51 @@ export function VRLaunchPopover({
         {xrSupported && (
           <button type="button" className="vr-primary-btn" onClick={onEnterHeadsetVR}>
             <Glasses size={17} aria-hidden="true" />
-            <span>Enter Headset VR Now</span>
+            <span>{t.enterHeadsetVR}</span>
           </button>
         )}
 
         <button type="button" className="vr-preview-btn" onClick={onEnterDesktopPreview}>
           <MonitorPlay size={16} aria-hidden="true" />
-          <span>Preview 3D VR Room on Desktop</span>
+          <span>{t.previewDesktopVR}</span>
         </button>
       </div>
 
       <section className="settings-section">
-        <h3>3 Room-Scale Modes Inside VR</h3>
+        <h3>{t.vrModesHeading}</h3>
         <ul className="vr-feature-list" role="list">
           <li>
-            <strong>Orbit Orrery:</strong> Walk physically around a 3.4m Solar System hovering at eye height.
+            <strong>{t.vrMode1Name}</strong> {t.vrMode1Desc}
           </li>
           <li>
-            <strong>Giant Earth (1.35m):</strong> Inspect continents, twilight, &amp; tilt up close; laser-click any spot on Earth.
+            <strong>{t.vrMode2Name}</strong> {t.vrMode2Desc}
           </li>
           <li>
-            <strong>360° Local Sky Dome:</strong> Stand on the compass terrace under the live sky, stars, sun arcs, &amp; gnomon shadow.
+            <strong>{t.vrMode3Name}</strong> {t.vrMode3Desc}
           </li>
         </ul>
       </section>
 
       <section className="settings-section">
-        <h3>Open in Your VR Headset (No Install Needed)</h3>
+        <h3>{t.vrOpenHeading}</h3>
         <p className="settings-note">
-          Open this HTTPS URL in <strong>Meta Quest Browser</strong>, <strong>Apple Vision Pro Safari</strong>,{' '}
-          <strong>Pico Browser</strong>, or <strong>PCVR Chrome/Edge</strong>, then tap <strong>Enter VR</strong>:
+          {t.vrOpenNote1}
+          <strong>Meta Quest Browser</strong>, <strong>Apple Vision Pro Safari</strong>, <strong>Pico Browser</strong>
+          {t.vrOpenNoteOr}
+          <strong>PCVR Chrome/Edge</strong>
+          {t.vrOpenNote2}
+          <strong>{t.enterVR}</strong>:
         </p>
         <div className="vr-url-row">
           <code className="vr-url-code">{LIVE_HTTPS_URL}</code>
           <button type="button" className="chip-btn" onClick={handleCopy}>
             {copied ? <Check size={13} aria-hidden="true" className="icon-emerald" /> : <Copy size={13} aria-hidden="true" />}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
+            <span>{copied ? t.copied : t.copy}</span>
           </button>
         </div>
         <div className="vr-tip-row">
           <Sparkles size={13} aria-hidden="true" className="icon-gold" />
-          <span>
-            Grab bottom handle (or Grip UI): Move window anywhere · Tap −: Minimize to floating pill · Trigger/Grip
-            in space: Pan, rotate &amp; 2-hand scale · A/X: Hide UI · B/Y: Reset
-          </span>
+          <span>{t.vrControlsTip}</span>
         </div>
       </section>
     </div>

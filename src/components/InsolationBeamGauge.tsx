@@ -1,5 +1,6 @@
 import type { LocalSolarState } from '../astronomy/engine';
 import { DEG2RAD } from '../astronomy/engine';
+import { useI18n } from '../i18n';
 
 interface Props {
   local: LocalSolarState;
@@ -11,6 +12,7 @@ interface Props {
  * when the Sun is low, diluting energy per square meter!
  */
 export function InsolationBeamGauge({ local }: Props) {
+  const { t } = useI18n();
   const alt = Math.max(0, local.altitudeDeg);
   const isLit = local.altitudeDeg > 0.2;
   const sinAlt = Math.sin(Math.max(alt, 4) * DEG2RAD);
@@ -41,18 +43,18 @@ export function InsolationBeamGauge({ local }: Props) {
   const topRightY = groundY + dy - py;
 
   const spreadLabel = !isLit
-    ? 'Night (0%)'
+    ? t.night0Pct
     : local.beamSpreadFactor > 9.9
-      ? '>10× spread'
-      : `${local.beamSpreadFactor.toFixed(2)}× area`;
+      ? t.spreadGt10
+      : `${local.beamSpreadFactor.toFixed(2)}× ${t.areaSuffix}`;
 
   const intensityPct = Math.round(Math.min(105, local.relativeInsolation * 100));
 
   return (
     <div className="insolation-card">
       <div className="insolation-header">
-        <span className="micro-label">Sunlight Concentration</span>
-        <span className="mono-badge" title="Energy per square meter vs direct overhead Sun">
+        <span className="micro-label">{t.sunlightConc}</span>
+        <span className="mono-badge" title={t.sunlightConc}>
           {isLit ? `${Math.round(local.clearSkyIrradianceWm2)} W/m²` : '0 W/m²'}
         </span>
       </div>
@@ -118,10 +120,10 @@ export function InsolationBeamGauge({ local }: Props) {
 
             {/* Angle indicator label */}
             <text x="16" y="20" fill="#e4e4e7" fontSize="9.8" fontFamily="SF Mono, JetBrains Mono, monospace">
-              Angle: {alt.toFixed(1)}°
+              {t.angleLabel} {alt.toFixed(1)}°
             </text>
             <text x="16" y="34" fill="#a1a1aa" fontSize="9.8" fontFamily="SF Mono, JetBrains Mono, monospace">
-              Intensity: {intensityPct}%
+              {t.intensityLabel} {intensityPct}%
             </text>
             <text
               x={centerX}
@@ -131,7 +133,7 @@ export function InsolationBeamGauge({ local }: Props) {
               fontSize="9.2"
               fontFamily="SF Mono, JetBrains Mono, monospace"
             >
-              Same beam covers {spreadLabel}
+              {t.sameBeamCovers} {spreadLabel}
             </text>
           </>
         ) : (
@@ -143,7 +145,7 @@ export function InsolationBeamGauge({ local }: Props) {
             fontSize="10.2"
             fontFamily="-apple-system, Inter, system-ui, sans-serif"
           >
-            Sun below horizon ({local.altitudeDeg.toFixed(1)}°) · Night
+            {t.sunBelowHorizon} ({local.altitudeDeg.toFixed(1)}°) · {t.nightLabel}
           </text>
         )}
       </svg>

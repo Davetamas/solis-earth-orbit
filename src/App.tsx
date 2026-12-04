@@ -20,20 +20,28 @@ import {
   DAYS_IN_YEAR,
   EARTH_DEFAULT_OBLIQUITY_DEG,
   JUNE_SOLSTICE_DOY,
-  azimuthToCompass,
   computeClockTwilightSegments,
   computeDaySummary,
   computeLocalSolarState,
   computeOrbitalState,
-  formatDayOfYear,
-  formatDurationHM,
   formatHoursHHMM,
-  formatLatLon,
-  formatLightTime,
   normalizeHours,
   resolveTimeZoneInfo,
 } from './astronomy/engine';
 import { PRESET_LOCATIONS, describeCoordinates } from './astronomy/locations';
+import {
+  LanguageToggle,
+  formatCompassLocalized,
+  formatDateLocalized,
+  formatDurationLocalized,
+  formatLatLonLocalized,
+  formatLightTimeLocalized,
+  formatSeasonLocalized,
+  formatTwilightLocalized,
+  translateLocationName,
+  translateLocationRegion,
+  useI18n,
+} from './i18n';
 import { AnnualDaylightChart } from './components/AnnualDaylightChart';
 import { GUIDED_LESSONS, GuidedLessons } from './components/GuidedLessons';
 import { InsolationBeamGauge } from './components/InsolationBeamGauge';
@@ -61,6 +69,7 @@ function getTodayDoyAndUtc(): { doy: number; utc: number } {
 }
 
 export function App() {
+  const { lang, t } = useI18n();
   const prefersReducedMotion =
     typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -220,6 +229,13 @@ export function App() {
     spaceCtrlRef.current?.setFollowEarth(followEarth);
   }, [followEarth]);
 
+  // Sync UI language (Eng / Hun) live to all 3D WebGL scenes & VR spatial console
+  useEffect(() => {
+    spaceCtrlRef.current?.setLanguage(lang);
+    skyCtrlRef.current?.setLanguage(lang);
+    vrCtrlRef.current?.setLanguage(lang);
+  }, [lang]);
+
   // Trigger smooth resize when switching Split / Space / Sky view modes
   useEffect(() => {
     const id = requestAnimationFrame(() => {
@@ -259,8 +275,9 @@ export function App() {
       timeZone,
       playing,
       motionMode,
+      language: lang,
     }),
-    [dayOfYear, utcHours, obliquityDeg, latitude, longitude, locationName, locationRegion, timeZone, playing, motionMode],
+    [dayOfYear, utcHours, obliquityDeg, latitude, longitude, locationName, locationRegion, timeZone, playing, motionMode, lang],
   );
 
   const syncFromVR = useCallback((st: VRSimState) => {
@@ -516,8 +533,11 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [vrActiveMode, closeVR]);
 
-  const hemisphereSeason = latitude >= 0 ? orbital.northSeasonLabel : orbital.southSeasonLabel;
-  const dateInfo = formatDayOfYear(dayOfYear);
+  const hemisphereSeasonRaw = latitude >= 0 ? orbital.northSeasonLabel : orbital.southSeasonLabel;
+  const hemisphereSeason = formatSeasonLocalized(hemisphereSeasonRaw, lang);
+  const displayDateLabel = formatDateLocalized(dayOfYear, lang);
+  const displayLocationName = translateLocationName(locationName, lang);
+  const displayLocationRegion = translateLocationRegion(locationRegion, lang);
 
   return (
     <div className="app-shell">
@@ -529,7 +549,7 @@ export function App() {
           </div>
           <div>
             <h1 className="brand-title">Solis</h1>
-            <span className="brand-sub">Earth Orbit · Axial Tilt · Local Sky</span>
+            <span className="brand-sub">{t.brandSub}</span>
           </div>
         </div>
 
@@ -537,9 +557,9 @@ export function App() {
         <nav className="view-switcher" aria-label="Viewport Layout">
           {(
             [
-              { id: 'split', label: 'Split View', icon: SplitSquareHorizontal },
-              { id: 'space', label: 'Space Orbit', icon: Globe2 },
-              { id: 'sky', label: 'Local Sky', icon: Compass },
+              { id: 'split', label: t.viewSplit, icon: SplitSquareHorizontal },
+              { id: 'space', label: t.viewSpace, icon: Globe2 },
+              { id: 'sky', label: t.viewSky, icon: Compass },
             ] as const
           ).map(({ id, label, icon: Icon }) => (
             <button
@@ -567,8 +587,8 @@ export function App() {
             }}
           >
             <MapPin size={14} aria-hidden="true" className="icon-emerald" />
-            <span className="location-trigger-name">{locationName}</span>
-            <span className="location-trigger-coords">{formatLatLon(latitude, longitude)}</span>
+            <span className="location-trigger-name">{displayLocationName}</span>
+            <span className="location-trigger-coords">{formatLatLonLocalized(latitude, longitude, lang)}</span>
           </button>
 
           <button
@@ -584,7 +604,7 @@ export function App() {
             }}
           >
             <BookOpen size={14} aria-hidden="true" />
-            <span>Learn</span>
+            <span>{t.learn}</span>
           </button>
 
           <button
@@ -602,7 +622,7 @@ export function App() {
             }}
           >
             <Glasses size={15} aria-hidden="true" className="icon-cyan" />
-            <span>{xrSupported ? 'Enter VR' : 'VR'}</span>
+            <span>{xrSupported ? t.enterVR : t.vrShort}</span>
           </button>
 
           <button
@@ -616,8 +636,10 @@ export function App() {
             }}
           >
             <SlidersHorizontal size={14} aria-hidden="true" />
-            <span>Lab &amp; Layers</span>
+            <span>{t.labLayers}</span>
           </button>
+
+          <LanguageToggle />
         </div>
       </header>
 
@@ -635,10 +657,10 @@ export function App() {
             <div className="camera-pills" role="group" aria-label="Space camera viewpoints">
               {(
                 [
-                  { id: 'orbit', label: 'Full Orbit' },
-                  { id: 'earth', label: 'Earth Focus' },
-                  { id: 'tilt', label: 'Side Tilt' },
-                  { id: 'north-pole', label: 'North Pole' },
+                  { id: 'orbit', label: t.camOrbit },
+                  { id: 'earth', label: t.camEarth },
+                  { id: 'tilt', label: t.camTilt },
+                  { id: 'north-pole', label: t.camNorthPole },
                 ] as const
               ).map((c) => (
                 <button
@@ -657,49 +679,43 @@ export function App() {
               type="button"
               className={`cam-pill follow-pill ${followEarth ? 'is-active' : ''}`}
               aria-pressed={followEarth}
-              title={
-                followEarth
-                  ? 'Camera translates with Earth — click to make camera static'
-                  : 'Camera stays static as Earth orbits — click to follow Earth'
-              }
+              title={followEarth ? t.followingEarthTitle : t.staticCameraTitle}
               onClick={() => setFollowEarth((f) => !f)}
             >
               {followEarth ? <Lock size={12} aria-hidden="true" /> : <Unlock size={12} aria-hidden="true" />}
-              <span>{followEarth ? 'Following Earth' : 'Static Camera'}</span>
+              <span>{followEarth ? t.followingEarth : t.staticCamera}</span>
             </button>
           </div>
 
           {/* Live Orbital Telemetry Pill (Bottom-Left of Space View) */}
           <div className="orbital-hud">
             <div className="hud-stat">
-              <span className="hud-label">Date · UTC</span>
+              <span className="hud-label">{t.hudDateUtc}</span>
               <span className="hud-value mono-val">
-                {dateInfo.label} · {formatHoursHHMM(utcHours)}
+                {displayDateLabel} · {formatHoursHHMM(utcHours)}
               </span>
             </div>
             <div className="hud-stat">
-              <span className="hud-label">Tilt · Declination</span>
+              <span className="hud-label">{t.hudTiltDec}</span>
               <span className="hud-value mono-val">
                 {obliquityDeg.toFixed(1)}° · {orbital.solarDeclinationDeg >= 0 ? '+' : ''}
                 {orbital.solarDeclinationDeg.toFixed(1)}°
               </span>
             </div>
             <div className="hud-stat">
-              <span className="hud-label">Sun Distance · Speed</span>
+              <span className="hud-label">{t.hudDistSpeed}</span>
               <span className="hud-value mono-val">
                 {orbital.distanceMillionKm.toFixed(1)}M km ({orbital.distanceAU.toFixed(3)} AU) ·{' '}
                 {orbital.orbitalSpeedKmS.toFixed(2)} km/s
               </span>
             </div>
             <div className="hud-stat">
-              <span className="hud-label">Light Time · Real Sun Size</span>
+              <span className="hud-label">{t.hudLightSun}</span>
               <span className="hud-value mono-val">
-                {formatLightTime(orbital.lightTravelSeconds)} · {orbital.solarAngularDiameterDeg.toFixed(2)}°
+                {formatLightTimeLocalized(orbital.lightTravelSeconds, lang)} · {orbital.solarAngularDiameterDeg.toFixed(2)}°
               </span>
             </div>
-            <div className="hud-scale-note">
-              Scroll over Earth to zoom right in · Double-click Earth/Sun to focus · Click Earth to pick spot
-            </div>
+            <div className="hud-scale-note">{t.hudScaleNote}</div>
           </div>
 
           {/* 3D Globe Hover Coordinates Tooltip */}
@@ -712,8 +728,8 @@ export function App() {
               }}
               aria-hidden="true"
             >
-              <span>{formatLatLon(hoverCoords.lat, hoverCoords.lon)}</span>
-              <small>Click to observe</small>
+              <span>{formatLatLonLocalized(hoverCoords.lat, hoverCoords.lon, lang)}</span>
+              <small>{t.clickToObserve}</small>
             </div>
           )}
 
@@ -754,9 +770,9 @@ export function App() {
               <div className="sky-location-badge">
                 <span className="dot dot-emerald" aria-hidden="true" />
                 <div>
-                  <strong>{locationName}</strong>
+                  <strong>{displayLocationName}</strong>
                   <span className="sky-season-meta">
-                    {locationRegion ? `${locationRegion} · ` : ''}
+                    {displayLocationRegion ? `${displayLocationRegion} · ` : ''}
                     {hemisphereSeason}
                   </span>
                 </div>
@@ -765,8 +781,8 @@ export function App() {
                 <div className="camera-pills sky-cam-pills" role="group" aria-label="Local sky camera viewpoint">
                   {(
                     [
-                      { id: 'dome', label: 'Dome' },
-                      { id: 'terrace', label: 'Terrace' },
+                      { id: 'dome', label: t.skyDome },
+                      { id: 'terrace', label: t.skyTerrace },
                     ] as const
                   ).map((p) => (
                     <button
@@ -786,11 +802,11 @@ export function App() {
                 <button
                   type="button"
                   className="cam-pill"
-                  title="Reset sky dome camera angle"
+                  title={t.resetSkyTitle}
                   onClick={() => skyCtrlRef.current?.resetCameraForHemisphere(latitude)}
                 >
                   <RotateCcw size={12} aria-hidden="true" />
-                  <span>Reset</span>
+                  <span>{t.reset}</span>
                 </button>
               </div>
             </div>
@@ -798,24 +814,24 @@ export function App() {
             {/* Sky Path Color Legend */}
             <div className="sky-legend" aria-hidden="true">
               <span>
-                <i className="swatch swatch-today" /> Today
+                <i className="swatch swatch-today" /> {t.legendToday}
               </span>
               {skyOptions.showSeasonalArcs && (
                 <>
                   <span>
-                    <i className="swatch swatch-jun" /> Jun Sol
+                    <i className="swatch swatch-jun" /> {t.legendJunSol}
                   </span>
                   <span>
-                    <i className="swatch swatch-eq" /> Equinox
+                    <i className="swatch swatch-eq" /> {t.legendEquinox}
                   </span>
                   <span>
-                    <i className="swatch swatch-dec" /> Dec Sol
+                    <i className="swatch swatch-dec" /> {t.legendDecSol}
                   </span>
                 </>
               )}
               {skyOptions.showAnalemma && (
                 <span>
-                  <i className="swatch swatch-analemma" /> Analemma
+                  <i className="swatch swatch-analemma" /> {t.legendAnalemma}
                 </span>
               )}
             </div>
@@ -824,18 +840,18 @@ export function App() {
           {/* Local Day Breakdown Metrics, Interactive Sun Schedule & Pedagogical Gauges */}
           <div className="sky-telemetry-panel">
             {/* Clickable Sunrise / Solar Noon / Sunset Schedule Bar (Real Local Clock Time) */}
-            <div className="sun-schedule-bar" role="group" aria-label={`Sun schedule in ${tzInfo.label} (click to jump)`}>
+            <div className="sun-schedule-bar" role="group" aria-label={`Sun schedule in ${tzInfo.label}`}>
               {daySummary.regime === 'normal' ? (
                 <>
                   <button
                     type="button"
                     className="sun-event-btn is-rise"
-                    title="Jump simulation to exact Sunrise"
+                    title={t.jumpSunriseTitle}
                     onClick={() => jumpToUtcEvent(daySummary.sunriseUtcHours)}
                   >
                     <Sunrise size={15} aria-hidden="true" className="icon-gold" />
                     <div className="sun-event-text">
-                      <span className="sun-event-label">Sunrise</span>
+                      <span className="sun-event-label">{t.sunrise}</span>
                       <strong className="mono-val">
                         {formatHoursHHMM(
                           daySummary.sunriseUtcHours !== null
@@ -846,10 +862,10 @@ export function App() {
                       </strong>
                       <span className="sun-event-meta">
                         {daySummary.sunriseAzimuthDeg !== null
-                          ? azimuthToCompass(daySummary.sunriseAzimuthDeg)
+                          ? formatCompassLocalized(daySummary.sunriseAzimuthDeg, lang)
                           : ''}
                         {daySummary.civilDawnUtcHours !== null
-                          ? ` · Dawn ${formatHoursHHMM(daySummary.civilDawnUtcHours + tzInfo.offsetHours)}`
+                          ? ` · ${t.dawn} ${formatHoursHHMM(daySummary.civilDawnUtcHours + tzInfo.offsetHours)}`
                           : ''}
                       </span>
                     </div>
@@ -858,29 +874,31 @@ export function App() {
                   <button
                     type="button"
                     className="sun-event-btn is-noon"
-                    title="Jump simulation to exact Solar Noon (highest Sun)"
+                    title={t.jumpNoonTitle}
                     onClick={() => jumpToUtcEvent(daySummary.solarNoonUtcHours)}
                   >
                     <Sun size={15} aria-hidden="true" className="icon-gold" />
                     <div className="sun-event-text">
-                      <span className="sun-event-label">Solar Noon</span>
+                      <span className="sun-event-label">{t.solarNoon}</span>
                       <strong className="mono-val">
                         {formatHoursHHMM(daySummary.solarNoonUtcHours + tzInfo.offsetHours)}
                         <small> {tzInfo.label}</small>
                       </strong>
-                      <span className="sun-event-meta">Peak {daySummary.solarNoonAltitudeDeg.toFixed(1)}°</span>
+                      <span className="sun-event-meta">
+                        {t.peak} {daySummary.solarNoonAltitudeDeg.toFixed(1)}°
+                      </span>
                     </div>
                   </button>
 
                   <button
                     type="button"
                     className="sun-event-btn is-set"
-                    title="Jump simulation to exact Sunset"
+                    title={t.jumpSunsetTitle}
                     onClick={() => jumpToUtcEvent(daySummary.sunsetUtcHours)}
                   >
                     <Sunset size={15} aria-hidden="true" className="icon-rose" />
                     <div className="sun-event-text">
-                      <span className="sun-event-label">Sunset</span>
+                      <span className="sun-event-label">{t.sunset}</span>
                       <strong className="mono-val">
                         {formatHoursHHMM(
                           daySummary.sunsetUtcHours !== null
@@ -891,10 +909,10 @@ export function App() {
                       </strong>
                       <span className="sun-event-meta">
                         {daySummary.sunsetAzimuthDeg !== null
-                          ? azimuthToCompass(daySummary.sunsetAzimuthDeg)
+                          ? formatCompassLocalized(daySummary.sunsetAzimuthDeg, lang)
                           : ''}
                         {daySummary.civilDuskUtcHours !== null
-                          ? ` · Dusk ${formatHoursHHMM(daySummary.civilDuskUtcHours + tzInfo.offsetHours)}`
+                          ? ` · ${t.dusk} ${formatHoursHHMM(daySummary.civilDuskUtcHours + tzInfo.offsetHours)}`
                           : ''}
                       </span>
                     </div>
@@ -910,7 +928,7 @@ export function App() {
                     <Sun size={15} aria-hidden="true" className="icon-gold" />
                     <div className="sun-event-text">
                       <span className="sun-event-label">
-                        {daySummary.regime === 'polar-day' ? 'Highest Sun (No Sunset)' : 'Brightest Noon (No Sunrise)'}
+                        {daySummary.regime === 'polar-day' ? t.highestSunNoSunset : t.brightestNoonNoSunrise}
                       </span>
                       <strong className="mono-val">
                         {formatHoursHHMM(daySummary.solarNoonUtcHours + tzInfo.offsetHours)}{' '}
@@ -927,7 +945,7 @@ export function App() {
                     <Moon size={15} aria-hidden="true" className="icon-cyan" />
                     <div className="sun-event-text">
                       <span className="sun-event-label">
-                        {daySummary.regime === 'polar-day' ? 'Midnight Sun Low Point' : 'Solar Midnight Deepest'}
+                        {daySummary.regime === 'polar-day' ? t.midnightSunLow : t.solarMidnightDeepest}
                       </span>
                       <strong className="mono-val">
                         {formatHoursHHMM(daySummary.solarMidnightUtcHours + tzInfo.offsetHours)}{' '}
@@ -942,42 +960,43 @@ export function App() {
 
             <div className="metrics-grid">
               <div className="metric-box">
-                <span className="micro-label">Daylight Length</span>
+                <span className="micro-label">{t.daylightLength}</span>
                 <strong className="metric-big mono-val">
                   {daySummary.regime === 'polar-day'
-                    ? '24h · Midnight Sun'
+                    ? t.midnightSun24h
                     : daySummary.regime === 'polar-night'
-                      ? '0h · Polar Night'
-                      : formatDurationHM(daySummary.daylightHours)}
+                      ? t.polarNight0h
+                      : formatDurationLocalized(daySummary.daylightHours, lang)}
                 </strong>
                 <span className="metric-sub">
-                  Night {formatDurationHM(daySummary.nightHours)} · {tzInfo.isIana ? tzInfo.label : `${tzInfo.label} approx`}
+                  {t.nightLabel} {formatDurationLocalized(daySummary.nightHours, lang)} ·{' '}
+                  {tzInfo.isIana ? tzInfo.label : `${tzInfo.label} ${t.approx}`}
                 </span>
               </div>
 
               <div className="metric-box">
-                <span className="micro-label">Sun Position Now</span>
+                <span className="micro-label">{t.sunPositionNow}</span>
                 <strong className="metric-big mono-val">
                   {localSolar.altitudeDeg >= 0 ? '+' : ''}
-                  {localSolar.altitudeDeg.toFixed(1)}° Alt
+                  {localSolar.altitudeDeg.toFixed(1)}° {t.altAbbr}
                 </strong>
                 <span className="metric-sub">
-                  Az {Math.round(localSolar.azimuthDeg)}° {azimuthToCompass(localSolar.azimuthDeg)} · Peak{' '}
-                  {daySummary.solarNoonAltitudeDeg.toFixed(1)}°
+                  {t.azAbbr} {Math.round(localSolar.azimuthDeg)}° {formatCompassLocalized(localSolar.azimuthDeg, lang)} ·{' '}
+                  {t.peak} {daySummary.solarNoonAltitudeDeg.toFixed(1)}°
                 </span>
               </div>
 
               <div className="metric-box">
-                <span className="micro-label">Sundial Shadow</span>
+                <span className="micro-label">{t.sundialShadow}</span>
                 <strong className="metric-big mono-val">
                   {localSolar.shadowLengthRatio !== null
-                    ? `${localSolar.shadowLengthRatio.toFixed(2)}× height`
-                    : 'No shadow'}
+                    ? `${localSolar.shadowLengthRatio.toFixed(2)}× ${t.heightSuffix}`
+                    : t.noShadow}
                 </strong>
                 <span className="metric-sub">
                   {localSolar.shadowLengthRatio !== null
-                    ? `Points ${azimuthToCompass(localSolar.shadowAzimuthDeg)} (${Math.round(localSolar.shadowAzimuthDeg)}°)`
-                    : localSolar.phaseLabel}
+                    ? `${t.pointsTo} ${formatCompassLocalized(localSolar.shadowAzimuthDeg, lang)} (${Math.round(localSolar.shadowAzimuthDeg)}°)`
+                    : formatTwilightLocalized(localSolar.phase, lang)}
                 </span>
               </div>
             </div>
@@ -1045,12 +1064,12 @@ export function App() {
             <div className="vr-preview-badge">
               <Glasses size={15} aria-hidden="true" className="icon-cyan" />
               <span>
-                <strong>VR Room Preview (Desktop)</strong> · Drag bottom handle to move UI · Click − to minimize · Drag scene to look around
+                <strong>{t.vrPreviewBadgeTitle}</strong> · {t.vrPreviewBadgeRest}
               </span>
             </div>
             <button type="button" className="vr-exit-btn" onClick={closeVR}>
               <X size={15} aria-hidden="true" />
-              <span>Exit VR Preview</span>
+              <span>{t.exitVRPreview}</span>
             </button>
           </div>
         )}

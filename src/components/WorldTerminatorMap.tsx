@@ -1,5 +1,6 @@
 import { useEffect, useRef, type PointerEvent } from 'react';
 import { DEG2RAD, type OrbitalState } from '../astronomy/engine';
+import { useI18n } from '../i18n';
 import { getLandRings } from '../three/earthTextures';
 
 interface Props {
@@ -14,6 +15,7 @@ interface Props {
  * subsolar zenith point, latitude circles, and click-to-place observer marker.
  */
 export function WorldTerminatorMap({ orbital, latitude, longitude, onPickLocation }: Props) {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const draggingRef = useRef(false);
 
@@ -166,12 +168,12 @@ export function WorldTerminatorMap({ orbital, latitude, longitude, onPickLocatio
       />
       <div className="map-legend">
         <span>
-          <i className="dot dot-emerald" aria-hidden="true" /> Your Spot
+          <i className="dot dot-emerald" aria-hidden="true" /> {t.yourSpot}
         </span>
         <span>
-          <i className="dot dot-gold" aria-hidden="true" /> Sun Overhead (90°)
+          <i className="dot dot-gold" aria-hidden="true" /> {t.sunOverhead}
         </span>
-        <span className="map-hint">Click or drag anywhere on map or 3D Earth</span>
+        <span className="map-hint">{t.mapHint}</span>
       </div>
     </div>
   );

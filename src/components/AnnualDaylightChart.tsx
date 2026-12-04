@@ -8,8 +8,8 @@ import {
   PERIHELION_DOY,
   SEPTEMBER_EQUINOX_DOY,
   computeAnnualProfile,
-  formatDurationHM,
 } from '../astronomy/engine';
+import { MONTH_TICKS_SINGLE, formatDurationLocalized, useI18n } from '../i18n';
 
 interface Props {
   latitude: number;
@@ -21,15 +21,6 @@ interface Props {
   onOpenSolsticeLesson?: () => void;
 }
 
-const MONTH_TICKS = [
-  { label: 'J', doy: 15 },
-  { label: 'M', doy: 74 },
-  { label: 'M', doy: 135 },
-  { label: 'J', doy: 196 },
-  { label: 'S', doy: 258 },
-  { label: 'N', doy: 319 },
-];
-
 export function AnnualDaylightChart({
   latitude,
   longitude,
@@ -39,7 +30,9 @@ export function AnnualDaylightChart({
   onSelectDay,
   onOpenSolsticeLesson,
 }: Props) {
+  const { lang, t } = useI18n();
   const [chartTab, setChartTab] = useState<'daylight' | 'suntimes' | 'distance'>('daylight');
+  const hourUnit = lang === 'hu' ? 'ó' : 'h';
   const svgRef = useRef<SVGSVGElement>(null);
   const draggingRef = useRef(false);
 
@@ -153,17 +146,17 @@ export function AnnualDaylightChart({
             className={`mini-tab ${chartTab === 'daylight' ? 'is-active' : ''}`}
             onClick={() => setChartTab('daylight')}
           >
-            Daylight
+            {t.tabDaylight}
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={chartTab === 'suntimes'}
-            title="Full-year Sunrise, Solar Noon, and Sunset times (00:00–24:00)"
+            title={t.tabSunTimes}
             className={`mini-tab ${chartTab === 'suntimes' ? 'is-active' : ''}`}
             onClick={() => setChartTab('suntimes')}
           >
-            Sun Times
+            {t.tabSunTimes}
           </button>
           <button
             type="button"
@@ -172,25 +165,25 @@ export function AnnualDaylightChart({
             className={`mini-tab ${chartTab === 'distance' ? 'is-active' : ''}`}
             onClick={() => setChartTab('distance')}
           >
-            Dist
+            {t.tabDist}
           </button>
         </div>
         {chartTab === 'suntimes' && onOpenSolsticeLesson ? (
           <button
             type="button"
             className="chart-why-btn"
-            title="Interactive visual: Why Earliest Sunset isn't Dec 21"
+            title={t.whyDec11Title}
             onClick={onOpenSolsticeLesson}
           >
-            Why Dec 11? →
+            {t.whyDec11}
           </button>
         ) : (
           <span className="mono-badge mono-badge-tight">
             {chartTab === 'daylight'
-              ? `${minH.toFixed(1)}–${maxH.toFixed(1)}h`
+              ? `${minH.toFixed(1)}–${maxH.toFixed(1)}${hourUnit}`
               : chartTab === 'distance'
                 ? '147.1–152.1M'
-                : '00–24h'}
+                : `00–24${hourUnit}`}
           </span>
         )}
       </div>
@@ -202,10 +195,10 @@ export function AnnualDaylightChart({
         role="img"
         aria-label={
           chartTab === 'daylight'
-            ? `Annual daylight hours curve ranging from ${formatDurationHM(minH)} to ${formatDurationHM(maxH)}. Click or drag to change the day of year.`
+            ? `${t.tabDaylight}: ${formatDurationLocalized(minH, lang)} – ${formatDurationLocalized(maxH, lang)}`
             : chartTab === 'suntimes'
-              ? 'Full-year 24-hour Sunrise, Solar Noon, and Sunset daylight curtain. Click or drag horizontally to change the day of year.'
-              : 'Annual Earth-Sun elliptical distance curve from 147.1 million km at January 3 Perihelion to 152.1 million km at July 4 Aphelion. Click or drag to change the day of year.'
+              ? t.tabSunTimes
+              : t.tabDist
         }
         onPointerDown={(e) => {
           draggingRef.current = true;
@@ -251,7 +244,8 @@ export function AnnualDaylightChart({
                   fontSize="8.2"
                   fontFamily="SF Mono, JetBrains Mono, monospace"
                 >
-                  {hr}h
+                  {hr}
+                  {hourUnit}
                 </text>
               </g>
             ))}
@@ -325,7 +319,8 @@ export function AnnualDaylightChart({
                   fontSize="7.6"
                   fontFamily="SF Mono, JetBrains Mono, monospace"
                 >
-                  {String(hr).padStart(2, '0')}h
+                  {String(hr).padStart(2, '0')}
+                  {hourUnit}
                 </text>
               </g>
             ))}
@@ -350,7 +345,7 @@ export function AnnualDaylightChart({
         <line x1={currentX} y1={padT - 2} x2={currentX} y2={padT + plotH + 2} stroke="#f5f5f7" strokeWidth="1.4" />
         <circle cx={currentX} cy={padT + 2} r="2.8" fill="#f5f5f7" />
 
-        {MONTH_TICKS.map((m) => (
+        {MONTH_TICKS_SINGLE[lang].map((m) => (
           <text
             key={m.doy}
             x={xOfDay(m.doy)}

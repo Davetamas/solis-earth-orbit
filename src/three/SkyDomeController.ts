@@ -12,6 +12,7 @@ import {
   type OrbitalState,
 } from '../astronomy/engine';
 import { createSunCoronaTexture } from './earthShader';
+import type { Language } from '../i18n/translations';
 
 export interface SkyDomeOptions {
   showSeasonalArcs: boolean;
@@ -714,6 +715,8 @@ export class SkyDomeController {
   };
 
   private cameraPreset: SkyCameraPreset = 'dome';
+  private language: Language = 'en';
+  private cardinalGroup = new THREE.Group();
   private lastPathKey = '';
   private lastAnalemmaKey = '';
   private lastHemisphereSign = 1;
@@ -984,18 +987,38 @@ export class SkyDomeController {
     }
 
     // Minimalist frosted obsidian Compass Rose markers (+X=E, -X=W, -Z=N, +Z=S)
+    this.scene.add(this.cardinalGroup);
+    this.rebuildCardinals();
+  }
+
+  private rebuildCardinals() {
+    while (this.cardinalGroup.children.length > 0) {
+      const c = this.cardinalGroup.children[0];
+      this.cardinalGroup.remove(c);
+      if (c instanceof THREE.Sprite) {
+        c.material.map?.dispose();
+        c.material.dispose();
+      }
+    }
     const rimR = GROUND_RADIUS + 0.52;
+    const isHu = this.language === 'hu';
     const labels: Array<[string, number, number, string]> = [
-      ['N', 0, -rimR, '#f5f5f7'],
-      ['S', 0, rimR, '#f5a623'],
-      ['E', rimR, 0, '#d4d4d8'],
-      ['W', -rimR, 0, '#d4d4d8'],
+      [isHu ? 'É' : 'N', 0, -rimR, '#f5f5f7'],
+      [isHu ? 'D' : 'S', 0, rimR, '#f5a623'],
+      [isHu ? 'K' : 'E', rimR, 0, '#d4d4d8'],
+      [isHu ? 'Ny' : 'W', -rimR, 0, '#d4d4d8'],
     ];
     for (const [text, x, z, color] of labels) {
       const sp = makeCompassLabel(text, color, 1.32);
       sp.position.set(x, 0.78, z);
-      this.scene.add(sp);
+      this.cardinalGroup.add(sp);
     }
+  }
+
+  public setLanguage(lang: Language) {
+    if (this.language === lang) return;
+    this.language = lang;
+    this.rebuildCardinals();
   }
 
   private buildGnomon() {

@@ -239,6 +239,54 @@ button {
   gap: 0.42rem;
 }
 
+.lang-switcher {
+  display: inline-flex;
+  align-items: center;
+  padding: 2.5px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--border-hairline);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.lang-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.24rem 0.48rem;
+  min-block-size: 26px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.lang-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.lang-btn.is-active {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text-primary);
+  box-shadow: var(--inset-highlight), 0 1px 4px rgba(0, 0, 0, 0.42);
+}
+
+.lang-flag {
+  display: block;
+  width: 15px;
+  height: 10.5px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.24);
+}
+
 .action-pill {
   display: inline-flex;
   align-items: center;
@@ -576,6 +624,13 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 0.36rem;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+.sky-top-overlay .sky-cam-pills {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .sky-top-overlay .sky-cam-pills .cam-pill {
@@ -597,6 +652,8 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 0.56rem;
+  min-width: 0;
+  flex: 0 1 auto;
   padding: 0.42rem 0.78rem;
   border-radius: var(--radius-md);
   background: var(--bg-glass);
@@ -604,6 +661,10 @@ button {
   backdrop-filter: blur(22px) saturate(160%);
   -webkit-backdrop-filter: blur(22px) saturate(160%);
   box-shadow: var(--inset-highlight), var(--shadow-sm);
+}
+
+.sky-location-badge > div {
+  min-width: 0;
 }
 
 .sky-location-badge strong {
@@ -614,12 +675,18 @@ button {
   letter-spacing: -0.015em;
   line-height: 1.15;
   color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sky-season-meta {
   display: block;
   font-size: 0.7rem;
   color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sky-legend {

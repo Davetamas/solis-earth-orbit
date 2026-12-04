@@ -21,6 +21,7 @@ import {
   createSunShaderMaterial,
 } from './earthShader';
 import { createEarthTextures, type EarthTextureBundle } from './earthTextures';
+import type { Language } from '../i18n/translations';
 
 export type SpaceCameraMode = 'orbit' | 'earth' | 'tilt' | 'north-pole';
 
@@ -198,6 +199,7 @@ export class SpaceSceneController {
   private currentExaggerateBuilt = false;
   private cameraMode: SpaceCameraMode = 'orbit';
   private followEarth = false;
+  private language: Language = 'en';
   private options: SpaceVisualOptions = {
     showClouds: true,
     showAxis: true,
@@ -802,14 +804,24 @@ export class SpaceSceneController {
       this.orbitMilestonesGroup.add(cone);
     }
 
-    const milestones: Array<{ doy: number; title: string; sub: string; color: string; hex: number; yOff: number }> = [
-      { doy: MARCH_EQUINOX_DOY, title: 'March Equinox', sub: 'Mar 20 · 12h Day', color: '#34d399', hex: 0x34d399, yOff: 2.3 },
-      { doy: JUNE_SOLSTICE_DOY, title: 'June Solstice', sub: 'Jun 21 · N. Summer', color: '#fbbf24', hex: 0xfbbf24, yOff: 2.3 },
-      { doy: SEPTEMBER_EQUINOX_DOY, title: 'Sept Equinox', sub: 'Sep 23 · 12h Day', color: '#f97316', hex: 0xf97316, yOff: 2.3 },
-      { doy: DECEMBER_SOLSTICE_DOY, title: 'Dec Solstice', sub: 'Dec 21 · S. Summer', color: '#60a5fa', hex: 0x60a5fa, yOff: 2.3 },
-      { doy: PERIHELION_DOY, title: 'Perihelion', sub: 'Jan 3 · 147.1M km', color: '#f472b6', hex: 0xf472b6, yOff: -2.0 },
-      { doy: APHELION_DOY, title: 'Aphelion', sub: 'Jul 4 · 152.1M km', color: '#a78bfa', hex: 0xa78bfa, yOff: -2.0 },
-    ];
+    const milestones: Array<{ doy: number; title: string; sub: string; color: string; hex: number; yOff: number }> =
+      this.language === 'hu'
+        ? [
+            { doy: MARCH_EQUINOX_DOY, title: 'Tavaszi napéjegyenl.', sub: 'Már. 20. · 12ó nappal', color: '#34d399', hex: 0x34d399, yOff: 2.3 },
+            { doy: JUNE_SOLSTICE_DOY, title: 'Nyári napforduló', sub: 'Jún. 21. · É. nyár', color: '#fbbf24', hex: 0xfbbf24, yOff: 2.3 },
+            { doy: SEPTEMBER_EQUINOX_DOY, title: 'Őszi napéjegyenl.', sub: 'Szep. 23. · 12ó nappal', color: '#f97316', hex: 0xf97316, yOff: 2.3 },
+            { doy: DECEMBER_SOLSTICE_DOY, title: 'Téli napforduló', sub: 'Dec. 21. · D. nyár', color: '#60a5fa', hex: 0x60a5fa, yOff: 2.3 },
+            { doy: PERIHELION_DOY, title: 'Napközel', sub: 'Jan. 3. · 147,1M km', color: '#f472b6', hex: 0xf472b6, yOff: -2.0 },
+            { doy: APHELION_DOY, title: 'Naptávol', sub: 'Júl. 4. · 152,1M km', color: '#a78bfa', hex: 0xa78bfa, yOff: -2.0 },
+          ]
+        : [
+            { doy: MARCH_EQUINOX_DOY, title: 'March Equinox', sub: 'Mar 20 · 12h Day', color: '#34d399', hex: 0x34d399, yOff: 2.3 },
+            { doy: JUNE_SOLSTICE_DOY, title: 'June Solstice', sub: 'Jun 21 · N. Summer', color: '#fbbf24', hex: 0xfbbf24, yOff: 2.3 },
+            { doy: SEPTEMBER_EQUINOX_DOY, title: 'Sept Equinox', sub: 'Sep 23 · 12h Day', color: '#f97316', hex: 0xf97316, yOff: 2.3 },
+            { doy: DECEMBER_SOLSTICE_DOY, title: 'Dec Solstice', sub: 'Dec 21 · S. Summer', color: '#60a5fa', hex: 0x60a5fa, yOff: 2.3 },
+            { doy: PERIHELION_DOY, title: 'Perihelion', sub: 'Jan 3 · 147.1M km', color: '#f472b6', hex: 0xf472b6, yOff: -2.0 },
+            { doy: APHELION_DOY, title: 'Aphelion', sub: 'Jul 4 · 152.1M km', color: '#a78bfa', hex: 0xa78bfa, yOff: -2.0 },
+          ];
 
     for (const m of milestones) {
       const pos = this.getOrbitVisualPos(computeOrbitalState(m.doy, 12), exaggerateEcc);
@@ -828,6 +840,26 @@ export class SpaceSceneController {
 
     this.currentExaggerateBuilt = exaggerateEcc;
     this.syncOrbitOverlayVisibility();
+  }
+
+  public setLanguage(lang: Language) {
+    if (this.language === lang) return;
+    this.language = lang;
+    if (this.northPoleLabelSprite && this.northPoleLabelSprite.parent) {
+      const parent = this.northPoleLabelSprite.parent;
+      const pos = this.northPoleLabelSprite.position.clone();
+      const vis = this.northPoleLabelSprite.visible;
+      parent.remove(this.northPoleLabelSprite);
+      this.northPoleLabelSprite.material.map?.dispose();
+      this.northPoleLabelSprite.material.dispose();
+      const next = makeTextSprite(lang === 'hu' ? 'É · Sarkcsillag tengely' : 'N · Polaris Axis', null, '#e4e4e7');
+      next.scale.set(2.4, 0.48, 1);
+      next.position.copy(pos);
+      next.visible = vis;
+      this.northPoleLabelSprite = next;
+      parent.add(next);
+    }
+    this.rebuildOrbitTrack(this.currentExaggerateBuilt);
   }
 
   private syncOrbitOverlayVisibility() {

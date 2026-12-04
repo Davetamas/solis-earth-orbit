@@ -1,5 +1,6 @@
 import { RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { EARTH_DEFAULT_OBLIQUITY_DEG } from '../astronomy/engine';
+import { useI18n } from '../i18n';
 import type { SkyDomeOptions } from '../three/SkyDomeController';
 import type { SpaceVisualOptions } from '../three/SpaceSceneController';
 
@@ -24,25 +25,26 @@ export function SettingsPopover({
   skyOptions,
   onChangeSkyOptions,
 }: Props) {
+  const { t } = useI18n();
   if (!open) return null;
 
   const tiltPresets = [
-    { label: '0° None', val: 0 },
-    { label: '23.4° Earth', val: EARTH_DEFAULT_OBLIQUITY_DEG },
-    { label: '45° Extreme', val: 45 },
-    { label: '82° Sideways', val: 82 },
+    { label: t.tilt0, val: 0 },
+    { label: t.tilt23, val: EARTH_DEFAULT_OBLIQUITY_DEG },
+    { label: t.tilt45, val: 45 },
+    { label: t.tilt82, val: 82 },
   ];
 
   const isEarthDefault = Math.abs(obliquityDeg - EARTH_DEFAULT_OBLIQUITY_DEG) < 0.15;
 
   return (
-    <div className="floating-panel settings-panel" role="dialog" aria-label="Observatory Layers & What-If Tilt Lab">
+    <div className="floating-panel settings-panel" role="dialog" aria-label={t.labTitle}>
       <div className="panel-header">
         <div className="panel-title-group">
           <SlidersHorizontal size={16} aria-hidden="true" className="icon-cyan" />
-          <h2>Layers & What-If Tilt Lab</h2>
+          <h2>{t.labTitle}</h2>
         </div>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close settings">
+        <button type="button" className="icon-btn" onClick={onClose} aria-label={t.closeSettingsAria}>
           <X size={16} aria-hidden="true" />
         </button>
       </div>
@@ -51,7 +53,7 @@ export function SettingsPopover({
       <section className="settings-section">
         <div className="settings-section-head">
           <label htmlFor="tilt-slider">
-            Axial Tilt (Obliquity): <strong className="mono-val">{obliquityDeg.toFixed(1)}°</strong>
+            {t.axialTiltLabel} <strong className="mono-val">{obliquityDeg.toFixed(1)}°</strong>
           </label>
           {!isEarthDefault && (
             <button
@@ -60,7 +62,7 @@ export function SettingsPopover({
               onClick={() => onChangeObliquity(EARTH_DEFAULT_OBLIQUITY_DEG)}
             >
               <RotateCcw size={12} aria-hidden="true" />
-              <span>Reset Earth</span>
+              <span>{t.resetEarth}</span>
             </button>
           )}
         </div>
@@ -72,12 +74,12 @@ export function SettingsPopover({
           step={0.2}
           value={obliquityDeg}
           onChange={(e) => onChangeObliquity(parseFloat(e.target.value))}
-          aria-valuetext={`${obliquityDeg.toFixed(1)} degrees axial tilt`}
+          aria-valuetext={`${obliquityDeg.toFixed(1)}°`}
         />
         <div className="tilt-presets">
           {tiltPresets.map((p) => (
             <button
-              key={p.label}
+              key={p.val}
               type="button"
               className={`season-chip ${Math.abs(obliquityDeg - p.val) < 0.6 ? 'is-active' : ''}`}
               onClick={() => onChangeObliquity(p.val)}
@@ -87,14 +89,17 @@ export function SettingsPopover({
           ))}
         </div>
         <p className="settings-note">
-          Drag to <strong>0°</strong> to watch seasons &amp; Midnight Sun disappear completely, or crank up to{' '}
-          <strong>45°+</strong> to see extreme planetary seasons!
+          {t.tiltNote1}
+          <strong>0°</strong>
+          {t.tiltNote2}
+          <strong>45°+</strong>
+          {t.tiltNote3}
         </p>
       </section>
 
       {/* Space View Layers */}
       <section className="settings-section">
-        <h3>Space &amp; Globe Layers</h3>
+        <h3>{t.spaceLayersTitle}</h3>
         <div className="toggle-grid">
           <label className="check-row" htmlFor="opt-axis">
             <input
@@ -103,7 +108,7 @@ export function SettingsPopover({
               checked={spaceOptions.showAxis}
               onChange={(e) => onChangeSpaceOptions({ showAxis: e.target.checked })}
             />
-            <span>Spin Axis &amp; Tilt Arc</span>
+            <span>{t.optAxis}</span>
           </label>
           <label className="check-row" htmlFor="opt-lat">
             <input
@@ -112,7 +117,7 @@ export function SettingsPopover({
               checked={spaceOptions.showLatCircles}
               onChange={(e) => onChangeSpaceOptions({ showLatCircles: e.target.checked })}
             />
-            <span>Tropics &amp; Polar Circles</span>
+            <span>{t.optLatCircles}</span>
           </label>
           <label className="check-row" htmlFor="opt-rays">
             <input
@@ -121,7 +126,7 @@ export function SettingsPopover({
               checked={spaceOptions.showSunRays}
               onChange={(e) => onChangeSpaceOptions({ showSunRays: e.target.checked })}
             />
-            <span>Parallel Sunlight Rays</span>
+            <span>{t.optSunRays}</span>
           </label>
           <label className="check-row" htmlFor="opt-clouds">
             <input
@@ -130,7 +135,7 @@ export function SettingsPopover({
               checked={spaceOptions.showClouds}
               onChange={(e) => onChangeSpaceOptions({ showClouds: e.target.checked })}
             />
-            <span>Cloud Layer</span>
+            <span>{t.optClouds}</span>
           </label>
           <label className="check-row" htmlFor="opt-lights">
             <input
@@ -139,7 +144,7 @@ export function SettingsPopover({
               checked={spaceOptions.showNightLights}
               onChange={(e) => onChangeSpaceOptions({ showNightLights: e.target.checked })}
             />
-            <span>Night City Lights</span>
+            <span>{t.optNightLights}</span>
           </label>
           <label className="check-row" htmlFor="opt-labels">
             <input
@@ -148,7 +153,7 @@ export function SettingsPopover({
               checked={spaceOptions.showOrbitLabels}
               onChange={(e) => onChangeSpaceOptions({ showOrbitLabels: e.target.checked })}
             />
-            <span>Solstice &amp; Orbit Labels</span>
+            <span>{t.optOrbitLabels}</span>
           </label>
           <label className="check-row" htmlFor="opt-ecc">
             <input
@@ -157,14 +162,14 @@ export function SettingsPopover({
               checked={spaceOptions.exaggerateEccentricity}
               onChange={(e) => onChangeSpaceOptions({ exaggerateEccentricity: e.target.checked })}
             />
-            <span>Exaggerate Ellipse (9×)</span>
+            <span>{t.optExaggerate}</span>
           </label>
         </div>
       </section>
 
       {/* Local Sky Dome Layers */}
       <section className="settings-section">
-        <h3>Local Sky Dome Layers</h3>
+        <h3>{t.skyLayersTitle}</h3>
         <div className="toggle-grid">
           <label className="check-row" htmlFor="opt-seasonal">
             <input
@@ -173,7 +178,7 @@ export function SettingsPopover({
               checked={skyOptions.showSeasonalArcs}
               onChange={(e) => onChangeSkyOptions({ showSeasonalArcs: e.target.checked })}
             />
-            <span>Solstice &amp; Equinox Arcs</span>
+            <span>{t.optSeasonalArcs}</span>
           </label>
           <label className="check-row" htmlFor="opt-analemma">
             <input
@@ -182,7 +187,7 @@ export function SettingsPopover({
               checked={skyOptions.showAnalemma}
               onChange={(e) => onChangeSkyOptions({ showAnalemma: e.target.checked })}
             />
-            <span>Solar Analemma (Figure-8)</span>
+            <span>{t.optAnalemma}</span>
           </label>
           <label className="check-row" htmlFor="opt-below">
             <input
@@ -191,7 +196,7 @@ export function SettingsPopover({
               checked={skyOptions.showBelowHorizon}
               onChange={(e) => onChangeSkyOptions({ showBelowHorizon: e.target.checked })}
             />
-            <span>Below-Horizon Night Path</span>
+            <span>{t.optBelowHorizon}</span>
           </label>
         </div>
       </section>

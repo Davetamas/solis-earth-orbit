@@ -6,10 +6,7 @@ import {
   JUNE_SOLSTICE_DOY,
   MARCH_EQUINOX_DOY,
   SEPTEMBER_EQUINOX_DOY,
-  formatDayOfYear,
-  formatDurationHM,
   formatHoursHHMM,
-  formatLatLon,
   normalizeHours,
   type DaySummary,
   type LocalSolarState,
@@ -17,6 +14,17 @@ import {
   type TimeZoneInfo,
   type TwilightPhase,
 } from '../astronomy/engine';
+import {
+  formatDateLocalized,
+  formatDayCount,
+  formatDurationLocalized,
+  formatLatLonLocalized,
+  formatSeasonLocalized,
+  formatTwilightLocalized,
+  getText,
+  translateLocationName,
+  type Language,
+} from '../i18n/translations';
 
 export type VREnvironmentMode = 'orrery' | 'giant-earth' | 'sky-dome';
 
@@ -35,6 +43,7 @@ export interface VRConsoleSnapshot {
   summary: DaySummary;
   tzInfo: TimeZoneInfo;
   clockSegments: DaySummary['twilightSegments'];
+  language: Language;
 }
 
 export interface VRConsoleActions {
@@ -151,6 +160,7 @@ export class VRSpatialConsole {
   private handleGrabbed = false;
   private minBtnHovered = false;
   private dockHovered = false;
+  private currentLang: Language = 'en';
 
   constructor(actions: VRConsoleActions) {
     this.actions = actions;
@@ -314,11 +324,12 @@ export class VRSpatialConsole {
 
     // Subtle micro label on hover
     if (this.handleHovered || this.handleGrabbed) {
+      const tr = getText(this.currentLang);
       hctx.fillStyle = this.handleGrabbed ? '#fef3c7' : '#e4e4e7';
       hctx.font = `600 18px ${FONT_SANS}`;
       hctx.textAlign = 'center';
       hctx.textBaseline = 'middle';
-      hctx.fillText(this.handleGrabbed ? 'MOVING WINDOW' : 'DRAG TO MOVE', 256, 84);
+      hctx.fillText(this.handleGrabbed ? tr.vrMovingWindow : tr.vrDragToMove, 256, 84);
     }
     this.handleTexture.needsUpdate = true;
 
@@ -373,6 +384,8 @@ export class VRSpatialConsole {
     ctx.fill();
 
     // Brand + live time
+    const tr = getText(snap.language);
+    const cityDisplay = translateLocationName(snap.locationName, snap.language);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#f5f5f7';
@@ -381,18 +394,18 @@ export class VRSpatialConsole {
 
     ctx.fillStyle = '#a1a1aa';
     ctx.font = `500 24px ${FONT_MONO}`;
-    ctx.fillText(`${snap.locationName} · ${formatHoursHHMM(localClock)}`, 96, H / 2 + 22);
+    ctx.fillText(`${cityDisplay} · ${formatHoursHHMM(localClock)}`, 96, H / 2 + 22);
 
     // Right expand badge
     ctx.fillStyle = this.dockHovered ? '#f5f5f7' : 'rgba(255, 255, 255, 0.12)';
     ctx.beginPath();
-    ctx.roundRect(W - 224, H / 2 - 30, 184, 60, 30);
+    ctx.roundRect(W - 236, H / 2 - 30, 196, 60, 30);
     ctx.fill();
 
     ctx.textAlign = 'center';
     ctx.fillStyle = this.dockHovered ? '#09090b' : '#f5f5f7';
-    ctx.font = `600 24px ${FONT_SANS}`;
-    ctx.fillText(this.handleGrabbed ? 'Moving…' : 'Open UI', W - 132, H / 2 + 1);
+    ctx.font = `600 22px ${FONT_SANS}`;
+    ctx.fillText(this.handleGrabbed ? tr.vrMovingShort : tr.vrOpenUI, W - 138, H / 2 + 1);
 
     this.dockTexture.needsUpdate = true;
   }
@@ -473,10 +486,16 @@ export class VRSpatialConsole {
   }
 
   public update(snap: VRConsoleSnapshot, nowMs: number) {
+    if (snap.language !== this.currentLang) {
+      this.currentLang = snap.language;
+      this.lastRenderKey = '';
+      this.lastDockKey = '';
+      this.drawWindowBar();
+    }
     const localClock = normalizeHours(snap.utcHours + snap.tzInfo.offsetHours);
 
     if (this.minimized) {
-      const dockKey = `${snap.locationName}|${Math.round(localClock * 30)}|${this.dockHovered ? 1 : 0}|${this.handleGrabbed ? 1 : 0}`;
+      const dockKey = `${snap.language}|${snap.locationName}|${Math.round(localClock * 30)}|${this.dockHovered ? 1 : 0}|${this.handleGrabbed ? 1 : 0}`;
       if (dockKey !== this.lastDockKey) {
         this.lastDockKey = dockKey;
         this.drawDockPill(snap, localClock);
@@ -485,6 +504,7 @@ export class VRSpatialConsole {
     }
 
     const key = [
+      snap.language,
       snap.vrMode,
       snap.playing ? 1 : 0,
       snap.motionMode,
@@ -555,9 +575,12 @@ export class VRSpatialConsole {
     this.sliders = [];
 
     const padX = 52;
-    const dateInfo = formatDayOfYear(snap.dayOfYear);
+    const lang = snap.language;
+    const tr = getText(lang);
+    const dateLabel = formatDateLocalized(snap.dayOfYear, lang);
     const seasonRaw = snap.latitude >= 0 ? snap.orbital.northSeasonLabel : snap.orbital.southSeasonLabel;
-    const seasonShort = seasonRaw.replace(/\s*\([^)]*\)/, '');
+    const seasonShort = formatSeasonLocalized(seasonRaw, lang, true);
+    const cityDisplay = translateLocationName(snap.locationName, lang);
 
     // =========================================================================
     // HEADER ROW (y: 44..166) — Brand/City + Unified Mode Switcher + Actions
@@ -586,11 +609,11 @@ export class VRSpatialConsole {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#f5f5f7';
     ctx.font = `600 44px ${FONT_DISPLAY}`;
-    ctx.fillText(snap.locationName, padX + 94, 76);
+    ctx.fillText(cityDisplay, padX + 94, 76);
 
     ctx.fillStyle = '#8e8e93';
     ctx.font = `500 24px ${FONT_MONO}`;
-    ctx.fillText(`${formatLatLon(snap.latitude, snap.longitude)}  ·  ${seasonShort}`, padX + 94, 116);
+    ctx.fillText(`${formatLatLonLocalized(snap.latitude, snap.longitude, lang)}  ·  ${seasonShort}`, padX + 94, 116);
 
     // Compact Prev / Next City circular chevrons right beside city name
     this.buttons.push(
@@ -634,7 +657,7 @@ export class VRSpatialConsole {
     this.buttons.push(
       {
         id: 'mode-orrery',
-        label: 'Orbit Orrery',
+        label: tr.vrTabOrrery,
         kind: 'segment',
         x: segX + segPad,
         y: segY + segPad,
@@ -645,7 +668,7 @@ export class VRSpatialConsole {
       },
       {
         id: 'mode-earth',
-        label: 'Giant Earth',
+        label: tr.vrTabEarth,
         kind: 'segment',
         x: segX + segPad + segBtnW + 5,
         y: segY + segPad,
@@ -656,7 +679,7 @@ export class VRSpatialConsole {
       },
       {
         id: 'mode-sky',
-        label: '360° Sky Dome',
+        label: tr.vrTabSky,
         kind: 'segment',
         x: segX + segPad + (segBtnW + 5) * 2,
         y: segY + segPad,
@@ -671,7 +694,7 @@ export class VRSpatialConsole {
     this.buttons.push(
       {
         id: 'reset-view',
-        label: 'Reset',
+        label: tr.reset,
         kind: 'pill',
         x: 1618,
         y: 56,
@@ -681,7 +704,7 @@ export class VRSpatialConsole {
       },
       {
         id: 'exit-vr',
-        label: 'Exit VR',
+        label: tr.vrExit,
         kind: 'danger',
         x: 1810,
         y: 56,
@@ -709,26 +732,26 @@ export class VRSpatialConsole {
 
     const riseVal =
       snap.summary.regime === 'polar-day'
-        ? '24h Sun'
+        ? tr.vr24hSun
         : snap.summary.regime === 'polar-night'
-          ? 'Polar Night'
+          ? tr.vrPolarNight
           : formatHoursHHMM((snap.summary.sunriseUtcHours ?? 0) + snap.tzInfo.offsetHours);
     const noonVal = formatHoursHHMM(snap.summary.solarNoonUtcHours + snap.tzInfo.offsetHours);
     const setVal =
       snap.summary.regime === 'polar-day'
-        ? 'No Sunset'
+        ? tr.vrNoSunset
         : snap.summary.regime === 'polar-night'
-          ? '0h Day'
+          ? tr.vr0hDay
           : formatHoursHHMM((snap.summary.sunsetUtcHours ?? 0) + snap.tzInfo.offsetHours);
 
     this.buttons.push(
       {
         id: 'jump-rise',
         label: riseVal,
-        sublabel: 'SUNRISE · TAP TO JUMP',
+        sublabel: tr.vrSunriseKicker,
         meta:
           snap.summary.civilDawnUtcHours !== null
-            ? `Dawn ${formatHoursHHMM(snap.summary.civilDawnUtcHours + snap.tzInfo.offsetHours)} · ${snap.tzInfo.label}`
+            ? `${tr.dawn} ${formatHoursHHMM(snap.summary.civilDawnUtcHours + snap.tzInfo.offsetHours)} · ${snap.tzInfo.label}`
             : snap.tzInfo.label,
         kind: 'bento',
         dotColor: '#f5a623',
@@ -741,8 +764,8 @@ export class VRSpatialConsole {
       {
         id: 'jump-noon',
         label: noonVal,
-        sublabel: 'SOLAR NOON · PEAK',
-        meta: `Peak +${snap.summary.solarNoonAltitudeDeg.toFixed(1)}° · ${snap.tzInfo.label}`,
+        sublabel: tr.vrNoonKicker,
+        meta: `${tr.peak} +${snap.summary.solarNoonAltitudeDeg.toFixed(1)}° · ${snap.tzInfo.label}`,
         kind: 'bento',
         dotColor: '#fde68a',
         x: padX + (bentoW + bentoGap),
@@ -754,10 +777,10 @@ export class VRSpatialConsole {
       {
         id: 'jump-set',
         label: setVal,
-        sublabel: 'SUNSET · TAP TO JUMP',
+        sublabel: tr.vrSunsetKicker,
         meta:
           snap.summary.civilDuskUtcHours !== null
-            ? `Dusk ${formatHoursHHMM(snap.summary.civilDuskUtcHours + snap.tzInfo.offsetHours)} · ${snap.tzInfo.label}`
+            ? `${tr.dusk} ${formatHoursHHMM(snap.summary.civilDuskUtcHours + snap.tzInfo.offsetHours)} · ${snap.tzInfo.label}`
             : snap.tzInfo.label,
         kind: 'bento',
         dotColor: '#e8795e',
@@ -783,16 +806,16 @@ export class VRSpatialConsole {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#8e8e93';
     ctx.font = `600 20px ${FONT_SANS}`;
-    ctx.fillText('DAYLIGHT & SKY NOW', card4X + 28, bentoY + 34);
+    ctx.fillText(tr.vrDaylightKicker, card4X + 28, bentoY + 34);
 
     ctx.fillStyle = '#f5f5f7';
     ctx.font = `600 40px ${FONT_MONO}`;
-    ctx.fillText(formatDurationHM(snap.summary.daylightHours), card4X + 28, bentoY + 78);
+    ctx.fillText(formatDurationLocalized(snap.summary.daylightHours, lang), card4X + 28, bentoY + 78);
 
     ctx.fillStyle = '#a1a1aa';
     ctx.font = `500 22px ${FONT_MONO}`;
     ctx.fillText(
-      `Alt ${snap.local.altitudeDeg >= 0 ? '+' : ''}${snap.local.altitudeDeg.toFixed(1)}° · ${snap.orbital.distanceMillionKm.toFixed(1)}M km`,
+      `${tr.altAbbr} ${snap.local.altitudeDeg >= 0 ? '+' : ''}${snap.local.altitudeDeg.toFixed(1)}° · ${snap.orbital.distanceMillionKm.toFixed(1)}M km`,
       card4X + 28,
       bentoY + 118,
     );
@@ -831,7 +854,7 @@ export class VRSpatialConsole {
     this.buttons.push(
       {
         id: 'motion-day',
-        label: 'Day Spin',
+        label: tr.daySpin,
         kind: 'segment',
         x: motX + 7,
         y: ctrlY + 7,
@@ -842,7 +865,7 @@ export class VRSpatialConsole {
       },
       {
         id: 'motion-year',
-        label: 'Year Orbit',
+        label: tr.yearOrbit,
         kind: 'segment',
         x: motX + 11 + motBtnW,
         y: ctrlY + 7,
@@ -857,13 +880,13 @@ export class VRSpatialConsole {
     const chipsStart = motX + motW + 30;
     const chipsAvailW = W - padX - chipsStart;
     const chipSpecs = [
-      { id: 'mar-eq', label: 'Mar Eq', doy: MARCH_EQUINOX_DOY, active: Math.abs(snap.dayOfYear - MARCH_EQUINOX_DOY) < 4 },
-      { id: 'jun-sol', label: 'Jun Sol', doy: JUNE_SOLSTICE_DOY, active: Math.abs(snap.dayOfYear - JUNE_SOLSTICE_DOY) < 4 },
-      { id: 'sep-eq', label: 'Sep Eq', doy: SEPTEMBER_EQUINOX_DOY, active: Math.abs(snap.dayOfYear - SEPTEMBER_EQUINOX_DOY) < 4 },
-      { id: 'dec-sol', label: 'Dec Sol', doy: DECEMBER_SOLSTICE_DOY, active: Math.abs(snap.dayOfYear - DECEMBER_SOLSTICE_DOY) < 4 },
+      { id: 'mar-eq', label: tr.marEq, doy: MARCH_EQUINOX_DOY, active: Math.abs(snap.dayOfYear - MARCH_EQUINOX_DOY) < 4 },
+      { id: 'jun-sol', label: tr.junSol, doy: JUNE_SOLSTICE_DOY, active: Math.abs(snap.dayOfYear - JUNE_SOLSTICE_DOY) < 4 },
+      { id: 'sep-eq', label: tr.sepEq, doy: SEPTEMBER_EQUINOX_DOY, active: Math.abs(snap.dayOfYear - SEPTEMBER_EQUINOX_DOY) < 4 },
+      { id: 'dec-sol', label: tr.decSol, doy: DECEMBER_SOLSTICE_DOY, active: Math.abs(snap.dayOfYear - DECEMBER_SOLSTICE_DOY) < 4 },
       {
         id: 'reset-tilt',
-        label: '23.4° Tilt',
+        label: tr.vrTilt234,
         doy: -1,
         active: Math.abs(snap.obliquityDeg - EARTH_DEFAULT_OBLIQUITY_DEG) < 0.25,
       },
@@ -915,8 +938,8 @@ export class VRSpatialConsole {
     // 1) Day of Year Slider
     this.drawSliderRow(
       'day',
-      'Day of Year',
-      `${dateInfo.label}  ·  Day ${Math.round(snap.dayOfYear)}`,
+      tr.vrDayOfYear,
+      `${dateLabel}  ·  ${formatDayCount(snap.dayOfYear, lang)}`,
       slX,
       deckY + 86,
       slW,
@@ -946,8 +969,8 @@ export class VRSpatialConsole {
 
     this.drawSliderRow(
       'time',
-      `Local Time (${snap.tzInfo.label})`,
-      `${formatHoursHHMM(localClock)}  ·  ${snap.local.phaseLabel}`,
+      `${tr.vrLocalTime} (${snap.tzInfo.label})`,
+      `${formatHoursHHMM(localClock)}  ·  ${formatTwilightLocalized(snap.local.phase, lang)}`,
       slX,
       deckY + 258,
       slW,
@@ -962,7 +985,7 @@ export class VRSpatialConsole {
     // 3) Axial Tilt Slider (0° to 60°, with subtle 23.4° Earth reference tick!)
     this.drawSliderRow(
       'tilt',
-      'Axial Tilt (Obliquity)',
+      tr.vrAxialTilt,
       `${snap.obliquityDeg.toFixed(1)}°`,
       slX,
       deckY + 430,
@@ -977,14 +1000,10 @@ export class VRSpatialConsole {
 
     // Understated quiet spatial interaction hint at very bottom
     ctx.fillStyle = '#71717a';
-    ctx.font = `500 24px ${FONT_SANS}`;
+    ctx.font = `500 22px ${FONT_SANS}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(
-      'Drag handle below to move window  ·  Click − to minimize  ·  Grip/Trigger in space: Pan, Rotate & 2-Hand Scale  ·  A/X: Hide UI',
-      W / 2,
-      H - 54,
-    );
+    ctx.fillText(tr.vrFooterHint, W / 2, H - 54);
 
     this.texture.needsUpdate = true;
   }

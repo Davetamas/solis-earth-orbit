@@ -5,7 +5,6 @@ import {
   JUNE_SOLSTICE_DOY,
   MARCH_EQUINOX_DOY,
   SEPTEMBER_EQUINOX_DOY,
-  formatDayOfYear,
   formatHoursHHMM,
   normalizeHours,
   type DaySummary,
@@ -13,6 +12,7 @@ import {
   type TimeZoneInfo,
   type TwilightPhase,
 } from '../astronomy/engine';
+import { formatDateLocalized, formatTwilightLocalized, useI18n } from '../i18n';
 
 export type MotionMode = 'day' | 'year' | 'both';
 
@@ -60,7 +60,9 @@ export function TimeDeck({
   onChangeLocalClockHour,
   onJumpToday,
 }: Props) {
-  const dateInfo = formatDayOfYear(dayOfYear);
+  const { lang, t } = useI18n();
+  const dateLabel = formatDateLocalized(dayOfYear, lang);
+  const phaseLabel = formatTwilightLocalized(local.phase, lang);
 
   // Build exact CSS linear-gradient representing the 24-hour local wall-clock daylight/twilight breakdown!
   const gradientStops = clockSegments
@@ -75,10 +77,10 @@ export function TimeDeck({
   const timeTrackBg = gradientStops ? `linear-gradient(to right, ${gradientStops})` : '#090f24';
 
   const quickDates = [
-    { label: 'Mar Eq', doy: MARCH_EQUINOX_DOY, title: 'March Equinox (~Mar 20)' },
-    { label: 'Jun Sol', doy: JUNE_SOLSTICE_DOY, title: 'June Solstice (~Jun 21)' },
-    { label: 'Sep Eq', doy: SEPTEMBER_EQUINOX_DOY, title: 'September Equinox (~Sep 23)' },
-    { label: 'Dec Sol', doy: DECEMBER_SOLSTICE_DOY, title: 'December Solstice (~Dec 21)' },
+    { label: t.marEq, doy: MARCH_EQUINOX_DOY, title: t.marEqTitle },
+    { label: t.junSol, doy: JUNE_SOLSTICE_DOY, title: t.junSolTitle },
+    { label: t.sepEq, doy: SEPTEMBER_EQUINOX_DOY, title: t.sepEqTitle },
+    { label: t.decSol, doy: DECEMBER_SOLSTICE_DOY, title: t.decSolTitle },
   ];
 
   const localClockHour = normalizeHours(utcHours + tzInfo.offsetHours);
@@ -95,7 +97,7 @@ export function TimeDeck({
           type="button"
           className={`play-btn ${playing ? 'is-playing' : ''}`}
           onClick={onTogglePlay}
-          aria-label={playing ? 'Pause simulation' : 'Play simulation'}
+          aria-label={playing ? t.pauseAria : t.playAria}
         >
           {playing ? <Pause size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
         </button>
@@ -103,9 +105,9 @@ export function TimeDeck({
         <div className="motion-group" role="group" aria-label="Simulation motion mode">
           {(
             [
-              { id: 'day', label: 'Day Spin' },
-              { id: 'year', label: 'Year Orbit' },
-              { id: 'both', label: 'Both' },
+              { id: 'day', label: t.daySpin },
+              { id: 'year', label: t.yearOrbit },
+              { id: 'both', label: t.both },
             ] as const
           ).map((m) => (
             <button
@@ -139,12 +141,12 @@ export function TimeDeck({
       <div className="deck-slider-block">
         <div className="slider-header">
           <label htmlFor="day-slider">
-            Day: <strong className="mono-val">{dateInfo.label}</strong>
+            {t.dayPrefix} <strong className="mono-val">{dateLabel}</strong>
           </label>
           <div className="season-chips">
             {quickDates.map((q) => (
               <button
-                key={q.label}
+                key={q.doy}
                 type="button"
                 className={`season-chip ${Math.abs(dayOfYear - q.doy) < 3.5 ? 'is-active' : ''}`}
                 title={q.title}
@@ -153,9 +155,9 @@ export function TimeDeck({
                 {q.label}
               </button>
             ))}
-            <button type="button" className="season-chip" title="Jump to today's calendar date" onClick={onJumpToday}>
+            <button type="button" className="season-chip" title={t.jumpTodayTitle} onClick={onJumpToday}>
               <RotateCcw size={11} aria-hidden="true" />
-              <span>Now</span>
+              <span>{t.nowBtn}</span>
             </button>
           </div>
         </div>
@@ -168,7 +170,7 @@ export function TimeDeck({
             step={0.25}
             value={dayOfYear}
             onChange={(e) => onChangeDay(parseFloat(e.target.value))}
-            aria-valuetext={`${dateInfo.label}, day ${Math.round(dayOfYear)} of 365`}
+            aria-valuetext={`${dateLabel}, ${Math.round(dayOfYear)} / 365`}
           />
         </div>
       </div>
@@ -177,10 +179,10 @@ export function TimeDeck({
       <div className="deck-slider-block">
         <div className="slider-header">
           <label htmlFor="time-slider">
-            Local Time: <strong className="mono-val">{formatHoursHHMM(localClockHour)}</strong>{' '}
+            {t.localTimePrefix} <strong className="mono-val">{formatHoursHHMM(localClockHour)}</strong>{' '}
             <span className="tz-tag">{tzInfo.label}</span>
           </label>
-          <span className={`phase-pill phase-${local.phase}`}>{local.phaseLabel}</span>
+          <span className={`phase-pill phase-${local.phase}`}>{phaseLabel}</span>
         </div>
         <div className="daylight-scrubber-wrap">
           <div className="daylight-bar-bg" style={{ background: timeTrackBg }} aria-hidden="true">
@@ -200,7 +202,7 @@ export function TimeDeck({
             step={0.04}
             value={localClockHour}
             onChange={(e) => onChangeLocalClockHour(parseFloat(e.target.value))}
-            aria-valuetext={`${formatHoursHHMM(localClockHour)} ${tzInfo.label}, ${local.phaseLabel}`}
+            aria-valuetext={`${formatHoursHHMM(localClockHour)} ${tzInfo.label}, ${phaseLabel}`}
           />
         </div>
       </div>

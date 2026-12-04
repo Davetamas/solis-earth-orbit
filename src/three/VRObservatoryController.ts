@@ -33,6 +33,7 @@ import {
 import { createEarthTextures, type EarthTextureBundle } from './earthTextures';
 import { createPhotorealisticSkyMaterial } from './SkyDomeController';
 import { VRSpatialConsole, type VREnvironmentMode } from './VRSpatialConsole';
+import { getText, type Language } from '../i18n/translations';
 
 export interface VRSimState {
   dayOfYear: number;
@@ -45,6 +46,7 @@ export interface VRSimState {
   timeZone?: string;
   playing: boolean;
   motionMode: 'day' | 'year' | 'both';
+  language: Language;
 }
 
 export interface VRObservatoryCallbacks {
@@ -836,11 +838,12 @@ export class VRObservatoryController {
     apLine.computeLineDistances();
     this.orreryOrbitLinesGroup.add(apLine);
 
+    const tr = getText(this.sim.language);
     const marks = [
-      { doy: MARCH_EQUINOX_DOY, text: 'Mar Equinox', col: '#34d399', hex: 0x34d399 },
-      { doy: JUNE_SOLSTICE_DOY, text: 'Jun Solstice', col: '#fbbf24', hex: 0xfbbf24 },
-      { doy: SEPTEMBER_EQUINOX_DOY, text: 'Sep Equinox', col: '#f97316', hex: 0xf97316 },
-      { doy: DECEMBER_SOLSTICE_DOY, text: 'Dec Solstice', col: '#60a5fa', hex: 0x60a5fa },
+      { doy: MARCH_EQUINOX_DOY, text: tr.orbitMarEq, col: '#34d399', hex: 0x34d399 },
+      { doy: JUNE_SOLSTICE_DOY, text: tr.orbitJunSol, col: '#fbbf24', hex: 0xfbbf24 },
+      { doy: SEPTEMBER_EQUINOX_DOY, text: tr.orbitSepEq, col: '#f97316', hex: 0xf97316 },
+      { doy: DECEMBER_SOLSTICE_DOY, text: tr.orbitDecSol, col: '#60a5fa', hex: 0x60a5fa },
     ];
     for (const m of marks) {
       const o = computeOrbitalState(m.doy, 12);
@@ -904,11 +907,12 @@ export class VRObservatoryController {
 
     // Compass rose floating beacons around the 11.2m observatory terrace ring
     const rim = 11.2;
+    const isHu = this.sim.language === 'hu';
     const dirs: Array<[string, number, number, string]> = [
-      ['N', 0, -rim, '#38bdf8'],
-      ['S', 0, rim, '#fbbf24'],
-      ['E', rim, 0, '#34d399'],
-      ['W', -rim, 0, '#f472b6'],
+      [isHu ? 'É' : 'N', 0, -rim, '#f5f5f7'],
+      [isHu ? 'D' : 'S', 0, rim, '#f5a623'],
+      [isHu ? 'K' : 'E', rim, 0, '#d4d4d8'],
+      [isHu ? 'Ny' : 'W', -rim, 0, '#d4d4d8'],
     ];
     for (const [l, x, z, col] of dirs) {
       const sp = makeCompassBadge(l, col);
@@ -976,6 +980,10 @@ export class VRObservatoryController {
   public setVRMode(mode: VREnvironmentMode) {
     this.vrMode = mode;
     this.resetView();
+  }
+
+  public setLanguage(lang: Language) {
+    this.sim.language = lang;
   }
 
   public resetView() {
@@ -1988,6 +1996,7 @@ export class VRObservatoryController {
         summary,
         tzInfo,
         clockSegments,
+        language: this.sim.language,
       },
       nowMs,
     );
