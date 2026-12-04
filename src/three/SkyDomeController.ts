@@ -109,26 +109,33 @@ export function createPhotorealisticSkyMaterial(transparent = true): THREE.Shade
         return clamp(cumulus * 0.86 + cirrus, 0.0, 1.0);
       }
 
-      // Multi-temperature sharp procedural star layer
-      vec3 starLayer(vec3 p, float scale, float density, float t) {
-        vec3 sp = p * scale;
+      // Tangent-projected, continuous-derivative anti-aliased pinpoint star layer (zero cell-edge artifacts!)
+      vec3 starLayer(vec3 dir, float scale, float density, float t) {
+        vec3 sp = dir * scale;
+        float cellPx = clamp(length(fwidth(sp)), 0.005, 0.055);
         vec3 id = floor(sp);
         vec3 f = fract(sp) - 0.5;
         float rnd = hash31(id);
         if (rnd < density) return vec3(0.0);
-        vec3 offset = vec3(
-          hash31(id + 11.3) - 0.5,
-          hash31(id + 27.9) - 0.5,
-          hash31(id + 43.1) - 0.5
-        ) * 0.62;
-        float d = length(f - offset);
-        float size = mix(0.048, 0.11, fract(rnd * 97.3));
-        float core = smoothstep(size, 0.0, d);
-        float twinkle = 0.82 + 0.18 * sin(t * 2.4 + rnd * 120.0);
+        vec3 offset = (vec3(
+          hash31(id + 11.3),
+          hash31(id + 27.9),
+          hash31(id + 43.1)
+        ) - 0.5) * 0.42;
+        vec3 diff = f - offset;
+        diff -= dir * dot(diff, dir);
+        float d = length(diff);
+        float rCore = max(mix(0.025, 0.058, pow(fract(rnd * 97.3), 2.0)), cellPx * 1.1);
+        float core = exp(-pow(d / rCore, 2.0) * 3.2);
+        float halo = exp(-d / (rCore * 2.2)) * 0.22;
+        float edgeMask = 1.0 - smoothstep(0.12, 0.24, d);
+        float twinkle = 0.86 + 0.14 * sin(t * 2.6 + rnd * 120.0);
         float temp = fract(rnd * 41.7);
-        vec3 starCol = mix(vec3(0.76, 0.86, 1.0), vec3(1.0, 0.94, 0.84), smoothstep(0.15, 0.75, temp));
-        starCol = mix(starCol, vec3(1.0, 0.76, 0.56), smoothstep(0.82, 0.98, temp));
-        return starCol * core * mix(0.45, 1.15, fract(rnd * 53.7)) * twinkle;
+        vec3 starCol = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.96, 0.88), smoothstep(0.12, 0.72, temp));
+        starCol = mix(starCol, vec3(1.0, 0.72, 0.50), smoothstep(0.82, 0.99, temp));
+        vec3 finalCol = mix(starCol, vec3(1.0), clamp(core * 0.75, 0.0, 1.0));
+        float lum = mix(0.32, 1.35, pow(fract(rnd * 53.7), 2.2));
+        return finalCol * (core * 1.2 + halo) * edgeMask * lum * twinkle;
       }
 
       void main() {
@@ -199,20 +206,20 @@ export function createPhotorealisticSkyMaterial(transparent = true): THREE.Shade
           // Rich tilted Milky Way galactic band with dark cosmic dust rifts
           vec3 galPole = normalize(vec3(0.45, 0.48, 0.75));
           float galLat = abs(dot(cDir, galPole));
-          float galBand = exp(-galLat * 6.2);
-          float galCore = exp(-galLat * 14.0);
-          float galRift = fbm(cDir.xy * 4.5 + cDir.zz * 3.2);
-          float darkDust = smoothstep(0.36, 0.72, fbm(cDir.xz * 7.2 + 4.1));
+          float galBand = exp(-galLat * 6.5);
+          float galCore = exp(-galLat * 14.5);
+          float galRift = fbm(cDir.xy * 4.8 + cDir.zz * 3.4);
+          float darkDust = smoothstep(0.34, 0.70, fbm(cDir.xz * 7.8 + 4.1));
           vec3 milkyWay =
-            (vec3(0.42, 0.49, 0.66) * galBand + vec3(0.58, 0.52, 0.46) * galCore * 0.55) *
-            galRift * (1.0 - darkDust * 0.58) * 0.52;
+            (vec3(0.32, 0.39, 0.56) * galBand + vec3(0.54, 0.46, 0.38) * galCore * 0.55) *
+            galRift * (1.0 - darkDust * 0.74) * 0.44;
 
           vec3 stars =
-            starLayer(cDir, 28.0, 0.928, uTime) * 1.45 +
-            starLayer(cDir + 1.7, 54.0, 0.950, uTime * 1.15) * 0.95 +
-            starLayer(cDir + 3.4, 92.0, 0.968, uTime * 0.85) * 0.62;
+            starLayer(cDir, 62.0, 0.958, uTime) * 1.45 +
+            starLayer(normalize(cDir + vec3(0.19, -0.31, 0.27)), 118.0, 0.964, uTime * 1.15) * 0.95 +
+            starLayer(normalize(cDir + vec3(-0.41, 0.23, 0.13)), 205.0, 0.972, uTime * 0.85) * 0.58;
 
-          sky += (stars * 1.35 + milkyWay) * nightT * horizonExt;
+          sky += (stars * 1.25 + milkyWay) * nightT * horizonExt;
         }
 
         // 3) Perspective-foreshortened volumetric drifting clouds with directional sun lighting

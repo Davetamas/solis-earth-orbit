@@ -21,6 +21,7 @@ import {
   createSunShaderMaterial,
 } from './earthShader';
 import { createEarthTextures, type EarthTextureBundle } from './earthTextures';
+import { createDeepSpaceSky, type DeepSpaceSkyRig } from './deepSpaceSky';
 import type { Language } from '../i18n/translations';
 
 export type SpaceCameraMode = 'orbit' | 'earth' | 'tilt' | 'north-pole';
@@ -176,6 +177,7 @@ export class SpaceSceneController {
   private earthSpinGroup: THREE.Group;
   private earthMesh: THREE.Mesh;
   private cloudsMesh: THREE.Mesh;
+  private deepSpaceSky!: DeepSpaceSkyRig;
   private axisGroup: THREE.Group;
   private northPoleLabelSprite!: THREE.Sprite;
   private eclipticNormalGroup: THREE.Group;
@@ -418,63 +420,8 @@ export class SpaceSceneController {
   }
 
   private buildStarfield() {
-    const count = 2600;
-    const positions = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      const u = Math.random();
-      const v = Math.random();
-      const theta = u * 2 * Math.PI;
-      const phi = Math.acos(2 * v - 1);
-      const r = 180 + Math.random() * 80;
-      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = r * Math.cos(phi);
-      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-
-      const tint = Math.random();
-      let cr = 0.85;
-      let cg = 0.9;
-      let cb = 1.0;
-      if (tint < 0.25) {
-        cr = 1.0;
-        cg = 0.84;
-        cb = 0.66;
-      } else if (tint < 0.55) {
-        cr = 0.96;
-        cg = 0.97;
-        cb = 1.0;
-      }
-      const brightness = 0.45 + Math.random() * 0.55;
-      colors[i * 3] = cr * brightness;
-      colors[i * 3 + 1] = cg * brightness;
-      colors[i * 3 + 2] = cb * brightness;
-    }
-
-    const starCanvas = document.createElement('canvas');
-    starCanvas.width = 32;
-    starCanvas.height = 32;
-    const sCtx = starCanvas.getContext('2d')!;
-    const sGrad = sCtx.createRadialGradient(16, 16, 0, 16, 16, 16);
-    sGrad.addColorStop(0, 'rgba(255,255,255,1)');
-    sGrad.addColorStop(0.35, 'rgba(255,255,255,0.85)');
-    sGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    sCtx.fillStyle = sGrad;
-    sCtx.fillRect(0, 0, 32, 32);
-    const starTex = new THREE.CanvasTexture(starCanvas);
-
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const mat = new THREE.PointsMaterial({
-      size: 1.35,
-      map: starTex,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-      sizeAttenuation: true,
-    });
-    this.scene.add(new THREE.Points(geom, mat));
+    this.deepSpaceSky = createDeepSpaceSky(240, 12000);
+    this.scene.add(this.deepSpaceSky.group);
   }
 
   private buildEclipticPlaneGrid() {
@@ -1119,6 +1066,8 @@ export class SpaceSceneController {
     }
 
     this.controls.update();
+    this.deepSpaceSky.group.position.copy(this.camera.position);
+    this.deepSpaceSky.update(this.renderer, elapsed);
     this.syncOrbitOverlayVisibility();
     this.renderer.render(this.scene, this.camera);
   };
@@ -1134,6 +1083,7 @@ export class SpaceSceneController {
     dom.removeEventListener('pointerleave', this.handlePointerLeave);
     dom.removeEventListener('dblclick', this.handleDoubleClick);
     this.controls.dispose();
+    this.deepSpaceSky.dispose();
     this.textures.dispose();
     this.renderer.dispose();
     if (dom.parentElement === this.container) {

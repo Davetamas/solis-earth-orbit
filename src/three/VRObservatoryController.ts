@@ -31,6 +31,7 @@ import {
   createSunShaderMaterial,
 } from './earthShader';
 import { createEarthTextures, type EarthTextureBundle } from './earthTextures';
+import { createDeepSpaceSky, type DeepSpaceSkyRig } from './deepSpaceSky';
 import { createPhotorealisticSkyMaterial } from './SkyDomeController';
 import { VRSpatialConsole, type VREnvironmentMode } from './VRSpatialConsole';
 import { getText, type Language } from '../i18n/translations';
@@ -226,6 +227,7 @@ export class VRObservatoryController {
 
   // Space environment (Orbit Orrery & Giant Earth)
   private spaceGroup: THREE.Group;
+  private deepSpaceSky!: DeepSpaceSkyRig;
   private orreryRoot: THREE.Group;
   private orreryOrbitLinesGroup: THREE.Group;
   private sunMesh: THREE.Mesh;
@@ -312,7 +314,7 @@ export class VRObservatoryController {
 
     const w = Math.max(container.clientWidth, 1);
     const h = Math.max(container.clientHeight, 1);
-    this.camera = new THREE.PerspectiveCamera(62, w / h, 0.05, 220);
+    this.camera = new THREE.PerspectiveCamera(62, w / h, 0.05, 420);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -692,38 +694,8 @@ export class VRObservatoryController {
   }
 
   private buildSpaceStarfield() {
-    const count = 2000;
-    const positions = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      const u = Math.random();
-      const v = Math.random();
-      const theta = u * 2 * Math.PI;
-      const phi = Math.acos(2 * v - 1);
-      const r = 65 + Math.random() * 25;
-      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = r * Math.cos(phi);
-      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-    }
-    const starCanvas = document.createElement('canvas');
-    starCanvas.width = 32;
-    starCanvas.height = 32;
-    const ctx = starCanvas.getContext('2d')!;
-    const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
-    g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 32, 32);
-
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({
-      size: 0.45,
-      map: new THREE.CanvasTexture(starCanvas),
-      transparent: true,
-      opacity: 0.9,
-      depthWrite: false,
-    });
-    this.spaceGroup.add(new THREE.Points(geom, mat));
+    this.deepSpaceSky = createDeepSpaceSky(165, 13500);
+    this.spaceGroup.add(this.deepSpaceSky.group);
   }
 
   private buildObservatoryFloor() {
@@ -1963,6 +1935,11 @@ export class VRObservatoryController {
 
     this.sunMat.uniforms.uTime.value = elapsed;
     this.skyMat.uniforms.uTime.value = elapsed;
+    if (this.vrMode !== 'sky-dome') {
+      // Lock the celestial sphere to viewer position (zero rotation) so stars & Milky Way sit at true infinity!
+      this.deepSpaceSky.group.position.copy(this.viewerRig.position);
+      this.deepSpaceSky.update(this.renderer, elapsed);
+    }
     this.cloudsMesh.rotation.y += dt * 0.008;
     this.earthMat.uniforms.uCloudOffsetU.value = (this.cloudsMesh.rotation.y / (Math.PI * 2)) % 1;
 
@@ -2036,6 +2013,7 @@ export class VRObservatoryController {
     dom.removeEventListener('pointerup', this.onDesktopPointerUp);
     this.desktopControls?.dispose();
     this.consoleUI.dispose();
+    this.deepSpaceSky.dispose();
     this.textures.dispose();
     this.renderer.dispose();
     if (dom.parentElement === this.container) {
