@@ -622,8 +622,12 @@ function buildHorizonMountainsRing(
         fogCol = mix(fogCol, goldenFog, goldenT * 0.50);
         fogCol = mix(fogCol, twilightFog, twilightT * 0.80);
 
-        float hazeAmount = mix(0.08, 0.52, pow(vUv.y, 1.35)) * (0.35 + 0.65 * max(dayT, goldenT * 0.8));
+        // Keep atmospheric mist on the inner scenic mountain faces; blend outer cutaway rim smoothly into dark obsidian base!
+        float innerMask = 1.0 - smoothstep(0.72, 0.92, vUv.y);
+        float hazeAmount = mix(0.08, 0.50, clamp(vUv.y / 0.76, 0.0, 1.0)) * (0.35 + 0.65 * max(dayT, goldenT * 0.8)) * innerMask;
         vec3 finalCol = mix(lit, fogCol, hazeAmount);
+        vec3 obsidianRim = vec3(0.055, 0.058, 0.068);
+        finalCol = mix(obsidianRim, finalCol, smoothstep(0.98, 0.78, vUv.y));
 
         gl_FragColor = vec4(finalCol, 1.0);
       }

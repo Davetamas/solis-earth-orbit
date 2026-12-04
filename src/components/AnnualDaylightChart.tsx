@@ -14,6 +14,7 @@ import {
 interface Props {
   latitude: number;
   longitude: number;
+  timeZone?: string;
   obliquityDeg: number;
   dayOfYear: number;
   onSelectDay: (dayOfYear: number) => void;
@@ -32,18 +33,19 @@ const MONTH_TICKS = [
 export function AnnualDaylightChart({
   latitude,
   longitude,
+  timeZone,
   obliquityDeg,
   dayOfYear,
   onSelectDay,
   onOpenSolsticeLesson,
 }: Props) {
-  const [chartTab, setChartTab] = useState<'daylight' | 'distance' | 'drift'>('daylight');
+  const [chartTab, setChartTab] = useState<'daylight' | 'suntimes' | 'distance'>('daylight');
   const svgRef = useRef<SVGSVGElement>(null);
   const draggingRef = useRef(false);
 
   const profile = useMemo(
-    () => computeAnnualProfile(latitude, longitude, obliquityDeg, undefined, 4),
-    [latitude, longitude, obliquityDeg],
+    () => computeAnnualProfile(latitude, longitude, obliquityDeg, undefined, 4, timeZone),
+    [latitude, longitude, obliquityDeg, timeZone],
   );
 
   const W = 260;
@@ -61,58 +63,73 @@ export function AnnualDaylightChart({
   const distMinAxis = 146.5;
   const distMaxAxis = 152.7;
   const yOfDist = (mkm: number) => padT + (1 - (mkm - distMinAxis) / (distMaxAxis - distMinAxis)) * plotH;
-  // Solar Noon clock shift (-EoT) spans ~-17m (early) to +15m (late); frame symmetrically -18..+18m
-  const yOfShift = (min: number) => padT + (1 - (min + 18) / 36) * plotH;
 
-  const { dayLinePath, dayAreaPath, distLinePath, distAreaPath, shiftLinePath, shiftAreaPath, minH, maxH } =
-    useMemo(() => {
-      let minVal = 24;
-      let maxVal = 0;
-      const dayPts = profile.map((p) => {
-        if (p.daylightHours < minVal) minVal = p.daylightHours;
-        if (p.daylightHours > maxVal) maxVal = p.daylightHours;
-        return `${xOfDay(p.dayOfYear).toFixed(1)},${yOfHours(p.daylightHours).toFixed(1)}`;
-      });
-      const dLine = `M ${dayPts.join(' L ')}`;
-      const dArea = `${dLine} L ${xOfDay(DAYS_IN_YEAR).toFixed(1)},${(padT + plotH).toFixed(1)} L ${xOfDay(1).toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+  const {
+    dayLinePath,
+    dayAreaPath,
+    distLinePath,
+    distAreaPath,
+    sunTimesPoly,
+    sunsetPath,
+    sunrisePath,
+    noonPath,
+    minH,
+    maxH,
+  } = useMemo(() => {
+    let minVal = 24;
+    let maxVal = 0;
+    const dayPts = profile.map((p) => {
+      if (p.daylightHours < minVal) minVal = p.daylightHours;
+      if (p.daylightHours > maxVal) maxVal = p.daylightHours;
+      return `${xOfDay(p.dayOfYear).toFixed(1)},${yOfHours(p.daylightHours).toFixed(1)}`;
+    });
+    const dLine = `M ${dayPts.join(' L ')}`;
+    const dArea = `${dLine} L ${xOfDay(DAYS_IN_YEAR).toFixed(1)},${(padT + plotH).toFixed(1)} L ${xOfDay(1).toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
 
-      const distPts = profile.map(
-        (p) => `${xOfDay(p.dayOfYear).toFixed(1)},${yOfDist(p.distanceMillionKm).toFixed(1)}`,
-      );
-      const rLine = `M ${distPts.join(' L ')}`;
-      const rArea = `${rLine} L ${xOfDay(DAYS_IN_YEAR).toFixed(1)},${(padT + plotH).toFixed(1)} L ${xOfDay(1).toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+    const distPts = profile.map(
+      (p) => `${xOfDay(p.dayOfYear).toFixed(1)},${yOfDist(p.distanceMillionKm).toFixed(1)}`,
+    );
+    const rLine = `M ${distPts.join(' L ')}`;
+    const rArea = `${rLine} L ${xOfDay(DAYS_IN_YEAR).toFixed(1)},${(padT + plotH).toFixed(1)} L ${xOfDay(1).toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
 
-      const shiftPts = profile.map(
-        (p) => `${xOfDay(p.dayOfYear).toFixed(1)},${yOfShift(p.noonShiftMin).toFixed(1)}`,
-      );
-      const sLine = `M ${shiftPts.join(' L ')}`;
-      const zeroY = yOfShift(0).toFixed(1);
-      const sArea = `${sLine} L ${xOfDay(DAYS_IN_YEAR).toFixed(1)},${zeroY} L ${xOfDay(1).toFixed(1)},${zeroY} Z`;
+    const noonLine = `M ${profile
+      .map((p) => `${xOfDay(p.dayOfYear).toFixed(1)},${yOfHours(p.noonClockHours).toFixed(1)}`)
+      .join(' L ')}`;
 
-      return {
-        dayLinePath: dLine,
-        dayAreaPath: dArea,
-        distLinePath: rLine,
-        distAreaPath: rArea,
-        shiftLinePath: sLine,
-        shiftAreaPath: sArea,
-        minH: minVal,
-        maxH: maxVal,
-      };
-    }, [profile]);
-
-  const currentShiftPoint = useMemo(() => {
-    let best = profile[0];
-    let bestDiff = 999;
-    for (const p of profile) {
-      const diff = Math.abs(p.dayOfYear - dayOfYear);
-      if (diff < bestDiff) {
-        bestDiff = diff;
-        best = p;
-      }
+    const validTimes = profile.filter(
+      (p): p is typeof p & { sunriseClockHours: number; sunsetClockHours: number } =>
+        p.sunriseClockHours !== null && p.sunsetClockHours !== null,
+    );
+    let setL = '';
+    let riseL = '';
+    let poly = '';
+    if (validTimes.length >= 3) {
+      setL = `M ${validTimes
+        .map((p) => `${xOfDay(p.dayOfYear).toFixed(1)},${yOfHours(p.sunsetClockHours).toFixed(1)}`)
+        .join(' L ')}`;
+      riseL = `M ${validTimes
+        .map((p) => `${xOfDay(p.dayOfYear).toFixed(1)},${yOfHours(p.sunriseClockHours).toFixed(1)}`)
+        .join(' L ')}`;
+      const revRise = [...validTimes]
+        .reverse()
+        .map((p) => `${xOfDay(p.dayOfYear).toFixed(1)},${yOfHours(p.sunriseClockHours).toFixed(1)}`)
+        .join(' L ');
+      poly = `${setL} L ${revRise} Z`;
     }
-    return best;
-  }, [profile, dayOfYear]);
+
+    return {
+      dayLinePath: dLine,
+      dayAreaPath: dArea,
+      distLinePath: rLine,
+      distAreaPath: rArea,
+      sunTimesPoly: poly,
+      sunsetPath: setL,
+      sunrisePath: riseL,
+      noonPath: noonLine,
+      minH: minVal,
+      maxH: maxVal,
+    };
+  }, [profile]);
 
   const currentX = xOfDay(dayOfYear);
 
@@ -141,31 +158,31 @@ export function AnnualDaylightChart({
           <button
             type="button"
             role="tab"
-            aria-selected={chartTab === 'distance'}
-            className={`mini-tab ${chartTab === 'distance' ? 'is-active' : ''}`}
-            onClick={() => setChartTab('distance')}
+            aria-selected={chartTab === 'suntimes'}
+            title="Full-year Sunrise, Solar Noon, and Sunset times (00:00–24:00)"
+            className={`mini-tab ${chartTab === 'suntimes' ? 'is-active' : ''}`}
+            onClick={() => setChartTab('suntimes')}
           >
-            Sun Dist
+            Sun Times
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={chartTab === 'drift'}
-            title="Solar Noon Clock Drift (Equation of Time)"
-            className={`mini-tab ${chartTab === 'drift' ? 'is-active' : ''}`}
-            onClick={() => setChartTab('drift')}
+            aria-selected={chartTab === 'distance'}
+            className={`mini-tab ${chartTab === 'distance' ? 'is-active' : ''}`}
+            onClick={() => setChartTab('distance')}
           >
-            Drift
+            Dist
           </button>
         </div>
-        {chartTab === 'drift' && onOpenSolsticeLesson ? (
+        {chartTab === 'suntimes' && onOpenSolsticeLesson ? (
           <button
             type="button"
             className="chart-why-btn"
-            title="Interactive guide: Why Earliest Sunset isn't Dec 21"
+            title="Interactive visual: Why Earliest Sunset isn't Dec 21"
             onClick={onOpenSolsticeLesson}
           >
-            Dec 11 ≠ 21 →
+            Why Dec 11? →
           </button>
         ) : (
           <span className="mono-badge mono-badge-tight">
@@ -173,9 +190,7 @@ export function AnnualDaylightChart({
               ? `${minH.toFixed(1)}–${maxH.toFixed(1)}h`
               : chartTab === 'distance'
                 ? '147.1–152.1M'
-                : currentShiftPoint
-                  ? `${currentShiftPoint.noonDriftSecPerDay >= 0 ? '+' : '−'}${Math.abs(Math.round(currentShiftPoint.noonDriftSecPerDay))}s/d`
-                  : ''}
+                : '00–24h'}
           </span>
         )}
       </div>
@@ -188,9 +203,9 @@ export function AnnualDaylightChart({
         aria-label={
           chartTab === 'daylight'
             ? `Annual daylight hours curve ranging from ${formatDurationHM(minH)} to ${formatDurationHM(maxH)}. Click or drag to change the day of year.`
-            : chartTab === 'distance'
-              ? 'Annual Earth-Sun elliptical distance curve from 147.1 million km at January 3 Perihelion to 152.1 million km at July 4 Aphelion. Click or drag to change the day of year.'
-              : 'Annual Solar Noon clock shift curve (Equation of Time), showing how Solar Noon slides up to +30 seconds later per day in December. Click or drag to change the day of year.'
+            : chartTab === 'suntimes'
+              ? 'Full-year 24-hour Sunrise, Solar Noon, and Sunset daylight curtain. Click or drag horizontally to change the day of year.'
+              : 'Annual Earth-Sun elliptical distance curve from 147.1 million km at January 3 Perihelion to 152.1 million km at July 4 Aphelion. Click or drag to change the day of year.'
         }
         onPointerDown={(e) => {
           draggingRef.current = true;
@@ -291,41 +306,43 @@ export function AnnualDaylightChart({
           </>
         ) : (
           <>
-            {[15, 0, -15].map((min) => (
-              <g key={min}>
+            {[24, 12, 0].map((hr) => (
+              <g key={hr}>
                 <line
                   x1={padL}
-                  y1={yOfShift(min)}
+                  y1={yOfHours(hr)}
                   x2={W - padR}
-                  y2={yOfShift(min)}
-                  stroke={min === 0 ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.08)'}
-                  strokeDasharray={min === 0 ? '3 3' : undefined}
+                  y2={yOfHours(hr)}
+                  stroke={hr === 12 ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.08)'}
+                  strokeDasharray={hr === 12 ? '3 3' : undefined}
                   strokeWidth="1"
                 />
                 <text
-                  x={padL - 3}
-                  y={yOfShift(min) + 3}
+                  x={padL - 4}
+                  y={yOfHours(hr) + 3}
                   textAnchor="end"
                   fill="#71717a"
                   fontSize="7.6"
                   fontFamily="SF Mono, JetBrains Mono, monospace"
                 >
-                  {min === 0 ? '0m' : `${min > 0 ? '+' : '−'}${Math.abs(min)}m`}
+                  {String(hr).padStart(2, '0')}h
                 </text>
               </g>
             ))}
 
-            {/* Highlight steepest +30s/day December clock slide window */}
-            <rect
-              x={xOfDay(335)}
-              y={padT}
-              width={xOfDay(365) - xOfDay(335)}
-              height={plotH}
-              fill="rgba(245, 166, 35, 0.1)"
+            {sunTimesPoly && <path d={sunTimesPoly} fill="url(#dayCurveFill)" />}
+            {sunsetPath && <path d={sunsetPath} fill="none" stroke="#f5a623" strokeWidth="1.6" strokeLinejoin="round" />}
+            {sunrisePath && (
+              <path d={sunrisePath} fill="none" stroke="#e8795e" strokeWidth="1.6" strokeLinejoin="round" />
+            )}
+            <path
+              d={noonPath}
+              fill="none"
+              stroke="#e4e4e7"
+              strokeWidth="1.05"
+              strokeDasharray="2.5 2.5"
+              opacity="0.78"
             />
-
-            <path d={shiftAreaPath} fill="url(#distCurveFill)" />
-            <path d={shiftLinePath} fill="none" stroke="#e4e4e7" strokeWidth="1.7" strokeLinejoin="round" />
           </>
         )}
 

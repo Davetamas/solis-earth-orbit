@@ -987,6 +987,7 @@ export function App() {
               <AnnualDaylightChart
                 latitude={latitude}
                 longitude={longitude}
+                timeZone={timeZone}
                 obliquityDeg={obliquityDeg}
                 dayOfYear={dayOfYear}
                 onSelectDay={(d) => setDayOfYear(d)}

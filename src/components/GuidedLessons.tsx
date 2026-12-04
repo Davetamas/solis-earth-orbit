@@ -203,10 +203,10 @@ export const GUIDED_LESSONS: LessonStep[] = [
   {
     id: 'earliest-sunset-paradox',
     title: '8. Why Earliest Sunset ≠ Dec 21',
-    tag: 'Solar Noon Drift · Analemma',
-    body: 'In December, a real solar day is ~24h 00m 30s long (due to Earth speeding up near Perihelion + its 23.4° tilt), so Solar Noon slides ~30 seconds LATER on your watch every single day.',
-    takeaway: 'Near Dec 21 daylight barely shrinks, so that +30s/day clock slide wins — pushing Sunset later starting ~Dec 11 and keeping Sunrise getting later until ~Jan 1!',
-    experiment: 'Click the 3 dates below or drag across the curves while watching the Figure-8 Analemma in the Sky Dome!',
+    tag: 'Interactive Visual Proof',
+    body: 'Compare Ideal 24h (No Drift) vs Real Earth below. In December, Solar Noon slides ~24 min later on your watch — shearing the entire golden daylight shape to the right.',
+    takeaway: 'Slide the Drift bar from 0% → 100% and watch the Sunset pinch glide up from Dec 21 to Dec 11 while the Sunrise bulge glides down to Jan 1!',
+    experiment: 'Toggle “Full Year” above to see Sunrise & Sunset across all 12 months, or drag up/down on the hourglass!',
     interactiveWidget: 'solstice-shift',
     setup: {
       dayOfYear: DECEMBER_SOLSTICE_DOY,

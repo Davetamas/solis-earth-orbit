@@ -1,7 +1,11 @@
 import { useMemo, useRef, useState, type PointerEvent } from 'react';
 import {
   DAYS_IN_YEAR,
+  DECEMBER_SOLSTICE_DOY,
+  JUNE_SOLSTICE_DOY,
+  computeAnnualProfile,
   computeSolsticeShiftWindow,
+  formatDayOfYear,
   formatDurationHM,
   formatHoursHHMM,
   type SolsticeShiftPoint,
@@ -18,17 +22,22 @@ interface Props {
   onUseMidLatitude?: () => void;
 }
 
-function fmtSignedSec(sec: number): string {
-  const rounded = Math.round(sec);
-  if (rounded === 0) return '0s/d';
-  return `${rounded > 0 ? '+' : '−'}${Math.abs(rounded)}s/d`;
+type ExplorerView = 'dec' | 'jun' | 'year';
+
+interface ShearedDayPoint {
+  raw: SolsticeShiftPoint;
+  sunriseH: number;
+  noonH: number;
+  sunsetH: number;
 }
 
 /**
- * Interactive visual explainer for why Earliest Sunset, Shortest Day, and Latest Sunrise
- * happen on three different dates around a solstice:
- * Shows the zoomed 55-day Sunset / Solar Noon / Sunrise sparklines aligned on one timeline
- * plus the live daily "Tug-of-War" between Solar Noon clock drift and daylight length change.
+ * Visual-first interactive proof of WHY Earliest Sunset, Shortest Day, and Latest Sunrise
+ * happen on 3 different dates, plus a Full-Year 24-Hour Sunrise/Sunset Daylight Curtain.
+ *
+ * Key breakthrough: A continuous 0% -> 100% "Sun Clock Drift" slider lets you physically
+ * shear the symmetric hourglass of daylight into Real Earth's tilted hourglass and WATCH
+ * the Earliest Sunset dot glide from Dec 21 -> Dec 11 and Latest Sunrise glide from Dec 21 -> Jan 1!
  */
 export function SolsticeShiftExplorer({
   latitude,
@@ -40,157 +49,296 @@ export function SolsticeShiftExplorer({
   onSelectDay,
   onUseMidLatitude,
 }: Props) {
-  const [solstice, setSolstice] = useState<'dec' | 'jun'>('dec');
+  const [view, setView] = useState<ExplorerView>('dec');
+  const [driftAmount, setDriftAmount] = useState<number>(1.0); // 0 = Ideal 24h symmetric sun, 1 = Real Earth
   const svgRef = useRef<SVGSVGElement>(null);
   const draggingRef = useRef(false);
 
+  const solsticeMode: 'dec' | 'jun' = view === 'jun' ? 'jun' : 'dec';
+
   const win = useMemo(
-    () => computeSolsticeShiftWindow(solstice, latitude, longitude, obliquityDeg, timeZone),
-    [solstice, latitude, longitude, obliquityDeg, timeZone],
+    () => computeSolsticeShiftWindow(solsticeMode, latitude, longitude, obliquityDeg, timeZone),
+    [solsticeMode, latitude, longitude, obliquityDeg, timeZone],
   );
 
-  // Locate current day inside the 55-day window (handling Dec 31 -> Jan 1 wrap)
-  const activePoint: SolsticeShiftPoint = useMemo(() => {
-    const rounded = Math.round(dayOfYear);
-    let best = win.solsticeDay;
-    let bestDist = 999;
+  const annualProfile = useMemo(
+    () => computeAnnualProfile(latitude, longitude, obliquityDeg, undefined, 3, timeZone),
+    [latitude, longitude, obliquityDeg, timeZone],
+  );
+
+  // Compute continuously sheared Sunrise / Noon / Sunset points for the current driftAmount (0..1)
+  const shearedData = useMemo(() => {
+    if (!win.hasNormalSunEvents) {
+      return {
+        rows: [] as ShearedDayPoint[],
+        leftExtreme: null as ShearedDayPoint | null,
+        rightExtreme: null as ShearedDayPoint | null,
+        solsticeRow: null as ShearedDayPoint | null,
+        refNoon: win.solsticeDay.noonClockHours,
+        refRise: 7,
+        refSet: 16,
+        spanHours: 0.75,
+        totalNoonShiftMin: 0,
+      };
+    }
+
+    const refNoon = win.solsticeDay.noonClockHours;
+    const rows: ShearedDayPoint[] = [];
+
     for (const p of win.points) {
-      const rawDiff = Math.abs(p.dayOfYear - rounded);
+      const halfDay = p.daylightHours / 2;
+      const shift = (p.noonClockHours - refNoon) * driftAmount;
+      rows.push({
+        raw: p,
+        sunriseH: refNoon - halfDay + shift,
+        noonH: refNoon + shift,
+        sunsetH: refNoon + halfDay + shift,
+      });
+    }
+
+    // Find live extreme Sunrise & Sunset rows for the CURRENT slider driftAmount!
+    let earliestSet = rows[0];
+    let latestSet = rows[0];
+    let earliestRise = rows[0];
+    let latestRise = rows[0];
+    for (const r of rows) {
+      if (r.sunsetH < earliestSet.sunsetH) earliestSet = r;
+      if (r.sunsetH > latestSet.sunsetH) latestSet = r;
+      if (r.sunriseH < earliestRise.sunriseH) earliestRise = r;
+      if (r.sunriseH > latestRise.sunriseH) latestRise = r;
+    }
+
+    const solsticeRow = rows.find((r) => r.raw.offsetDays === win.solsticeDay.offsetDays) ?? rows[0];
+    const refRise = solsticeRow.raw.sunriseClockHours ?? refNoon - solsticeRow.raw.daylightHours / 2;
+    const refSet = solsticeRow.raw.sunsetClockHours ?? refNoon + solsticeRow.raw.daylightHours / 2;
+
+    // Shared identical minute scale across ALL 3 columns (so the diagonal Noon tilt & edge shear are true 1:1!)
+    let maxDev = 0.25; // At least ±15 min
+    for (const p of win.points) {
+      if (p.sunriseClockHours !== null) maxDev = Math.max(maxDev, Math.abs(p.sunriseClockHours - refRise));
+      if (p.sunsetClockHours !== null) maxDev = Math.max(maxDev, Math.abs(p.sunsetClockHours - refSet));
+      maxDev = Math.max(maxDev, Math.abs(p.noonClockHours - refNoon));
+    }
+    const spanHours = Math.min(1.6, maxDev * 2.35);
+    const totalNoonShiftMin = Math.round(
+      (win.points[win.points.length - 1].noonClockHours - win.points[0].noonClockHours) * 60,
+    );
+
+    return {
+      rows,
+      leftExtreme: win.isWinterForObserver ? earliestSet : earliestRise,
+      rightExtreme: win.isWinterForObserver ? latestRise : latestSet,
+      solsticeRow,
+      refNoon,
+      refRise,
+      refSet,
+      spanHours,
+      totalNoonShiftMin,
+    };
+  }, [win, driftAmount]);
+
+  // Closest row in window to currently selected app dayOfYear
+  const activeRowIndex = useMemo(() => {
+    if (shearedData.rows.length === 0) return -1;
+    const rounded = Math.round(dayOfYear);
+    let bestIdx = -1;
+    let bestDist = 999;
+    shearedData.rows.forEach((r, idx) => {
+      const rawDiff = Math.abs(r.raw.dayOfYear - rounded);
       const wrapDiff = Math.min(rawDiff, DAYS_IN_YEAR - rawDiff);
       if (wrapDiff < bestDist) {
         bestDist = wrapDiff;
+        bestIdx = idx;
+      }
+    });
+    return bestDist <= 1 ? bestIdx : -1;
+  }, [dayOfYear, shearedData.rows]);
+
+  const activeAnnualPoint = useMemo(() => {
+    let best = annualProfile[0];
+    let bestDiff = 999;
+    for (const p of annualProfile) {
+      const diff = Math.abs(p.dayOfYear - dayOfYear);
+      if (diff < bestDiff) {
+        bestDiff = diff;
         best = p;
       }
     }
-    return bestDist <= 1 ? best : win.solsticeDay;
-  }, [dayOfYear, win]);
+    return best;
+  }, [annualProfile, dayOfYear]);
 
-  const isCurrentInWindow = useMemo(() => {
-    const rounded = Math.round(dayOfYear);
-    return win.points.some((p) => {
-      const rawDiff = Math.abs(p.dayOfYear - rounded);
-      return Math.min(rawDiff, DAYS_IN_YEAR - rawDiff) <= 1;
-    });
-  }, [dayOfYear, win]);
+  // --- Geometry for Hourglass Zoom View (360 x 176) ---
+  const W = 360;
+  const H = 176;
+  const padL = 44;
+  const padR = 8;
+  const padT = 18;
+  const padB = 10;
+  const plotH = H - padT - padB;
+  const colGap = 6;
+  const colW = (W - padL - padR - colGap * 2) / 3;
+  const col1X = padL;
+  const col2X = padL + colW + colGap;
+  const col3X = padL + (colW + colGap) * 2;
 
-  // SVG Layout: 340 x 136 with 3 crisply separated aligned sparkline lanes
-  const W = 340;
-  const H = 136;
-  const padL = 56;
-  const padR = 10;
-  const plotW = W - padL - padR;
+  const yOfRowIdx = (idx: number) =>
+    padT + (idx / Math.max(1, shearedData.rows.length - 1)) * plotH;
 
-  const minOff = win.points[0]?.offsetDays ?? -26;
-  const maxOff = win.points[win.points.length - 1]?.offsetDays ?? 28;
-  const xOfOff = (off: number) => padL + ((off - minOff) / (maxOff - minOff)) * plotW;
-
-  const buildLanePath = (
-    values: Array<{ off: number; val: number | null }>,
-    yTop: number,
-    yBottom: number,
-  ): { path: string; yOf: (v: number) => number; minV: number; maxV: number } => {
-    const valid = values.filter((v): v is { off: number; val: number } => v.val !== null);
-    if (valid.length === 0) {
-      return { path: '', yOf: () => (yTop + yBottom) / 2, minV: 0, maxV: 1 };
-    }
-    let minV = Infinity;
-    let maxV = -Infinity;
-    for (const item of valid) {
-      if (item.val < minV) minV = item.val;
-      if (item.val > maxV) maxV = item.val;
-    }
-    const span = Math.max(maxV - minV, 1 / 60); // At least 1 minute vertical span
-    const padSpan = span * 0.14;
-    const lo = minV - padSpan;
-    const hi = maxV + padSpan;
-    // Higher on chart = LATER clock time (makes upward slope of Noon drift immediately readable!)
-    const yOf = (v: number) => yBottom - ((v - lo) / (hi - lo)) * (yBottom - yTop);
-    const path = `M ${valid.map((it) => `${xOfOff(it.off).toFixed(1)},${yOf(it.val).toFixed(1)}`).join(' L ')}`;
-    return { path, yOf, minV, maxV };
+  const mapHourToCol = (h: number, refH: number, colStart: number) => {
+    const norm = 0.5 + (h - refH) / shearedData.spanHours;
+    return colStart + Math.max(0.02, Math.min(0.98, norm)) * colW;
   };
 
-  const sunsetLane = useMemo(
-    () =>
-      buildLanePath(
-        win.points.map((p) => ({ off: p.offsetDays, val: p.sunsetClockHours })),
-        10,
-        38,
-      ),
-    [win],
-  );
+  // Build Hourglass SVG polygons & paths
+  const hourglassPaths = useMemo(() => {
+    const rows = shearedData.rows;
+    if (rows.length === 0) return null;
 
-  const noonLane = useMemo(
-    () =>
-      buildLanePath(
-        win.points.map((p) => ({ off: p.offsetDays, val: p.noonClockHours })),
-        50,
-        76,
-      ),
-    [win],
-  );
+    const risePts = rows.map((r, i) => ({
+      x: mapHourToCol(r.sunriseH, shearedData.refRise, col1X),
+      y: yOfRowIdx(i),
+    }));
+    const noonPts = rows.map((r, i) => ({
+      x: mapHourToCol(r.noonH, shearedData.refNoon, col2X),
+      y: yOfRowIdx(i),
+    }));
+    const setPts = rows.map((r, i) => ({
+      x: mapHourToCol(r.sunsetH, shearedData.refSet, col3X),
+      y: yOfRowIdx(i),
+    }));
 
-  const sunriseLane = useMemo(
-    () =>
-      buildLanePath(
-        win.points.map((p) => ({ off: p.offsetDays, val: p.sunriseClockHours })),
-        88,
-        116,
-      ),
-    [win],
-  );
+    const toLine = (pts: Array<{ x: number; y: number }>) =>
+      `M ${pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' L ')}`;
 
-  // Pick the 3 iconic staggered milestones for this solstice + hemisphere
-  const leftMilestone = win.isWinterForObserver ? win.earliestSunset : win.earliestSunrise;
-  const rightMilestone = win.isWinterForObserver ? win.latestSunrise : win.latestSunset;
+    const topY = yOfRowIdx(0).toFixed(1);
+    const botY = yOfRowIdx(rows.length - 1).toFixed(1);
+
+    // Golden daylight fills: right of Sunrise in Col 1, full Col 2, left of Sunset in Col 3!
+    const col1DayFill = `${toLine(risePts)} L ${(col1X + colW).toFixed(1)},${botY} L ${(col1X + colW).toFixed(1)},${topY} Z`;
+    const col3DayFill = `${toLine(setPts)} L ${col3X.toFixed(1)},${botY} L ${col3X.toFixed(1)},${topY} Z`;
+
+    return {
+      riseLine: toLine(risePts),
+      noonLine: toLine(noonPts),
+      setLine: toLine(setPts),
+      col1DayFill,
+      col3DayFill,
+      risePts,
+      noonPts,
+      setPts,
+    };
+  }, [shearedData, col1X, col2X, col3X, colW]);
+
+  // --- Geometry for Full-Year 24-Hour Daylight Curtain (360 x 162) ---
+  const yW = 360;
+  const yH = 162;
+  const yPadL = 34;
+  const yPadR = 10;
+  const yPadT = 10;
+  const yPadB = 20;
+  const yPlotW = yW - yPadL - yPadR;
+  const yPlotH = yH - yPadT - yPadB;
+
+  const xOfYearDay = (d: number) => yPadL + ((d - 1) / (DAYS_IN_YEAR - 1)) * yPlotW;
+  const yOfClockHour = (h: number) => yPadT + (1 - Math.max(0, Math.min(24, h)) / 24) * yPlotH;
+
+  const yearCurtainPaths = useMemo(() => {
+    const valid = annualProfile.filter(
+      (p): p is typeof p & { sunriseClockHours: number; sunsetClockHours: number } =>
+        p.sunriseClockHours !== null && p.sunsetClockHours !== null,
+    );
+    const noonLine = `M ${annualProfile
+      .map((p) => `${xOfYearDay(p.dayOfYear).toFixed(1)},${yOfClockHour(p.noonClockHours).toFixed(1)}`)
+      .join(' L ')}`;
+
+    if (valid.length < 3) {
+      return { dayPoly: '', riseLine: '', setLine: '', noonLine };
+    }
+
+    const setLine = `M ${valid
+      .map((p) => `${xOfYearDay(p.dayOfYear).toFixed(1)},${yOfClockHour(p.sunsetClockHours).toFixed(1)}`)
+      .join(' L ')}`;
+    const riseLine = `M ${valid
+      .map((p) => `${xOfYearDay(p.dayOfYear).toFixed(1)},${yOfClockHour(p.sunriseClockHours).toFixed(1)}`)
+      .join(' L ')}`;
+    const revRise = [...valid]
+      .reverse()
+      .map((p) => `${xOfYearDay(p.dayOfYear).toFixed(1)},${yOfClockHour(p.sunriseClockHours).toFixed(1)}`)
+      .join(' L ');
+    const dayPoly = `${setLine} L ${revRise} Z`;
+
+    return { dayPoly, riseLine, setLine, noonLine };
+  }, [annualProfile]);
+
+  const scrubHourglass = (e: PointerEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    if (!svg || shearedData.rows.length === 0) return;
+    const rect = svg.getBoundingClientRect();
+    const relY = ((e.clientY - rect.top) / rect.height) * H;
+    const t = Math.max(0, Math.min(1, (relY - padT) / plotH));
+    const idx = Math.round(t * (shearedData.rows.length - 1));
+    const row = shearedData.rows[idx];
+    if (row) onSelectDay(row.raw.dayOfYear);
+  };
+
+  const scrubYearCurtain = (e: PointerEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const relX = ((e.clientX - rect.left) / rect.width) * yW;
+    const t = Math.max(0, Math.min(1, (relX - yPadL) / yPlotW));
+    onSelectDay(1 + t * (DAYS_IN_YEAR - 1));
+  };
+
   const leftTitle = win.isWinterForObserver ? 'Earliest Set' : 'Earliest Rise';
   const centerTitle = win.isWinterForObserver ? 'Shortest Day' : 'Longest Day';
   const rightTitle = win.isWinterForObserver ? 'Latest Rise' : 'Latest Set';
 
-  const pickDayFromPointer = (e: PointerEvent<SVGSVGElement>) => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const rect = svg.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / rect.width) * W;
-    const t = Math.max(0, Math.min(1, (relX - padL) / plotW));
-    const idx = Math.round(t * (win.points.length - 1));
-    const pt = win.points[idx];
-    if (pt) onSelectDay(pt.dayOfYear);
-  };
+  const leftMs = shearedData.leftExtreme;
+  const centerMs = shearedData.solsticeRow;
+  const rightMs = shearedData.rightExtreme;
 
-  // Normalized tug-of-war bar widths (scale ±50 s/day cleanly)
-  const clampBarPct = (sec: number) => Math.min(100, (Math.abs(sec) / 48) * 100);
-  const noonRate = activePoint.noonDriftSecPerDay;
-  const halfDayRate = activePoint.halfDayChangeSecPerDay;
-  const setRate = activePoint.sunsetChangeSecPerDay;
-  const riseRate = activePoint.sunriseChangeSecPerDay;
+  const solsticeRowIdx = shearedData.rows.findIndex((r) => r.raw.offsetDays === win.solsticeDay.offsetDays);
+  const leftMsIdx = leftMs ? shearedData.rows.indexOf(leftMs) : -1;
+  const rightMsIdx = rightMs ? shearedData.rows.indexOf(rightMs) : -1;
 
   return (
     <div className="solstice-explorer">
+      {/* Mode switcher: Dec Hourglass Zoom | Jun Peak Zoom | Full Year 24h Curtain */}
       <div className="solstice-explorer-head">
-        <div className="mini-tab-group" role="tablist" aria-label="Solstice shift season">
+        <div className="mini-tab-group" role="tablist" aria-label="Sunrise and sunset visualizer mode">
           <button
             type="button"
             role="tab"
-            aria-selected={solstice === 'dec'}
-            className={`mini-tab ${solstice === 'dec' ? 'is-active' : ''}`}
+            aria-selected={view === 'dec'}
+            className={`mini-tab ${view === 'dec' ? 'is-active' : ''}`}
             onClick={() => {
-              setSolstice('dec');
-              onSelectDay(355);
+              setView('dec');
+              onSelectDay(DECEMBER_SOLSTICE_DOY);
             }}
           >
-            Dec Solstice
+            Dec Zoom
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={solstice === 'jun'}
-            className={`mini-tab ${solstice === 'jun' ? 'is-active' : ''}`}
+            aria-selected={view === 'jun'}
+            className={`mini-tab ${view === 'jun' ? 'is-active' : ''}`}
             onClick={() => {
-              setSolstice('jun');
-              onSelectDay(172);
+              setView('jun');
+              onSelectDay(JUNE_SOLSTICE_DOY);
             }}
           >
-            Jun Solstice
+            Jun Zoom
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'year'}
+            className={`mini-tab ${view === 'year' ? 'is-active' : ''}`}
+            onClick={() => setView('year')}
+          >
+            Full Year
           </button>
         </div>
         <span className="solstice-city-tag">
@@ -198,11 +346,157 @@ export function SolsticeShiftExplorer({
         </span>
       </div>
 
-      {!win.hasNormalSunEvents ? (
+      {view === 'year' ? (
+        /* ============ FULL-YEAR 24-HOUR SUNRISE & SUNSET DAYLIGHT CURTAIN ============ */
+        <>
+          <div className="year-curtain-readout">
+            <strong className="mono-val">{formatDayOfYear(dayOfYear).label}</strong>
+            <span className="mono-dim">
+              Rise{' '}
+              <b className="txt-dusk">
+                {activeAnnualPoint?.sunriseClockHours != null
+                  ? formatHoursHHMM(activeAnnualPoint.sunriseClockHours)
+                  : '—'}
+              </b>
+            </span>
+            <span className="mono-dim">
+              Noon <b className="txt-white">{activeAnnualPoint ? formatHoursHHMM(activeAnnualPoint.noonClockHours) : '—'}</b>
+            </span>
+            <span className="mono-dim">
+              Set{' '}
+              <b className="txt-sun">
+                {activeAnnualPoint?.sunsetClockHours != null
+                  ? formatHoursHHMM(activeAnnualPoint.sunsetClockHours)
+                  : '—'}
+              </b>
+            </span>
+          </div>
+
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${yW} ${yH}`}
+            className="solstice-chart-svg is-horizontal-scrub"
+            role="img"
+            aria-label="Full-year 24-hour Sunrise, Solar Noon, and Sunset curtain chart. Drag horizontally to inspect every day of the year."
+            onPointerDown={(e) => {
+              draggingRef.current = true;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              scrubYearCurtain(e);
+            }}
+            onPointerMove={(e) => {
+              if (draggingRef.current) scrubYearCurtain(e);
+            }}
+            onPointerUp={() => {
+              draggingRef.current = false;
+            }}
+          >
+            <defs>
+              <linearGradient id="curtainGold" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#f5a623" stopOpacity="0.34" />
+                <stop offset="50%" stopColor="#f5a623" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#e8795e" stopOpacity="0.30" />
+              </linearGradient>
+            </defs>
+
+            {/* Horizontal clock hour grid (00:00 -> 24:00) */}
+            {[24, 18, 12, 6, 0].map((hr) => (
+              <g key={hr}>
+                <line
+                  x1={yPadL}
+                  y1={yOfClockHour(hr)}
+                  x2={yW - yPadR}
+                  y2={yOfClockHour(hr)}
+                  stroke={hr === 12 ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.07)'}
+                  strokeDasharray={hr === 12 ? '3 3' : undefined}
+                  strokeWidth="1"
+                />
+                <text
+                  x={yPadL - 5}
+                  y={yOfClockHour(hr) + 3}
+                  textAnchor="end"
+                  fill="#71717a"
+                  fontSize="7.8"
+                  fontFamily="SF Mono, JetBrains Mono, monospace"
+                >
+                  {String(hr).padStart(2, '0')}h
+                </text>
+              </g>
+            ))}
+
+            {/* Glowing Golden Daylight Curtain bounded by Sunset (top) & Sunrise (bottom) */}
+            {yearCurtainPaths.dayPoly && <path d={yearCurtainPaths.dayPoly} fill="url(#curtainGold)" />}
+            {yearCurtainPaths.setLine && (
+              <path d={yearCurtainPaths.setLine} fill="none" stroke="#f5a623" strokeWidth="1.8" />
+            )}
+            {yearCurtainPaths.riseLine && (
+              <path d={yearCurtainPaths.riseLine} fill="none" stroke="#e8795e" strokeWidth="1.8" />
+            )}
+            {/* Wavy Solar Noon spine showing the clock drift across all 12 months */}
+            <path
+              d={yearCurtainPaths.noonLine}
+              fill="none"
+              stroke="#f5f5f7"
+              strokeWidth="1.2"
+              strokeDasharray="2.5 2.5"
+              opacity="0.82"
+            />
+
+            {/* Direct curve labels */}
+            <text x={xOfYearDay(172)} y={yOfClockHour(21.7)} textAnchor="middle" fill="#f5a623" fontSize="7.6" fontWeight="600">
+              Sunset
+            </text>
+            <text x={xOfYearDay(172)} y={yOfClockHour(13.4)} textAnchor="middle" fill="#e4e4e7" fontSize="7.2">
+              Solar Noon
+            </text>
+            <text x={xOfYearDay(172)} y={yOfClockHour(2.7)} textAnchor="middle" fill="#e8795e" fontSize="7.6" fontWeight="600">
+              Sunrise
+            </text>
+
+            {/* Current Day vertical playhead */}
+            <line
+              x1={xOfYearDay(dayOfYear)}
+              y1={yPadT}
+              x2={xOfYearDay(dayOfYear)}
+              y2={yPadT + yPlotH}
+              stroke="#f5f5f7"
+              strokeWidth="1.35"
+            />
+            <circle cx={xOfYearDay(dayOfYear)} cy={yPadT + 2} r="2.6" fill="#f5f5f7" />
+
+            {/* Month labels */}
+            {[
+              { l: 'Jan', d: 15 },
+              { l: 'Mar', d: 74 },
+              { l: 'May', d: 135 },
+              { l: 'Jul', d: 196 },
+              { l: 'Sep', d: 258 },
+              { l: 'Nov', d: 319 },
+            ].map((m) => (
+              <text
+                key={m.l}
+                x={xOfYearDay(m.d)}
+                y={yH - 5}
+                textAnchor="middle"
+                fill="#71717a"
+                fontSize="7.8"
+                fontFamily="SF Mono, JetBrains Mono, monospace"
+              >
+                {m.l}
+              </text>
+            ))}
+          </svg>
+
+          <p className="hourglass-caption">
+            Drag anywhere across the year to see the golden daylight band swell in summer and pinch in winter. Notice the
+            dashed <strong>Solar Noon</strong> spine wiggles up and down — click <strong>Dec Zoom</strong> to see how
+            that wiggle tilts the winter pinch!
+          </p>
+        </>
+      ) : !win.hasNormalSunEvents || !hourglassPaths ? (
         <div className="solstice-polar-fallback">
           <p>
             <strong>{locationName}</strong> has {win.solsticeDay.daylightHours > 12 ? '24h Midnight Sun' : 'Polar Night'}{' '}
-            around this solstice, so there is no daily sunrise/sunset curve to compare.
+            around this solstice, so there is no daily sunrise/sunset edge to shear.
           </p>
           {onUseMidLatitude && (
             <button type="button" className="chip-btn" onClick={onUseMidLatitude}>
@@ -211,263 +505,284 @@ export function SolsticeShiftExplorer({
           )}
         </div>
       ) : (
+        /* ============ INTERACTIVE SHEARING HOURGLASS PROOF (0% NO DRIFT <-> 100% REAL EARTH) ============ */
         <>
-          {/* 3 Staggered Clickable Milestones (Left -> Solstice -> Right) */}
-          <div className="solstice-milestones" role="group" aria-label="Key solstice shift dates">
-            {leftMilestone && (
+          {/* 3 Live Milestone Pills that ACTUALLY SHIFT DATES as you drag the Drift slider! */}
+          <div className="solstice-milestones" role="group" aria-label="Live solstice shift milestones">
+            {leftMs && (
               <button
                 type="button"
-                className={`solstice-ms-btn ${Math.abs(activePoint.offsetDays - leftMilestone.offsetDays) <= 1 ? 'is-active' : ''}`}
-                onClick={() => onSelectDay(leftMilestone.dayOfYear)}
+                className={`solstice-ms-btn ${activeRowIndex === leftMsIdx ? 'is-active' : ''}`}
+                onClick={() => onSelectDay(leftMs.raw.dayOfYear)}
               >
                 <span className="solstice-ms-kicker">
                   <i className="dot dot-gold" aria-hidden="true" />
                   {leftTitle}
                 </span>
-                <strong className="mono-val">{leftMilestone.dateLabel}</strong>
+                <strong className="mono-val">{leftMs.raw.dateLabel}</strong>
                 <small className="mono-dim">
-                  {formatHoursHHMM(
-                    win.isWinterForObserver ? leftMilestone.sunsetClockHours : leftMilestone.sunriseClockHours,
-                  )}
+                  {formatHoursHHMM(win.isWinterForObserver ? leftMs.sunsetH : leftMs.sunriseH)}
                 </small>
               </button>
             )}
 
-            <button
-              type="button"
-              className={`solstice-ms-btn ${Math.abs(activePoint.offsetDays - win.solsticeDay.offsetDays) <= 1 ? 'is-active' : ''}`}
-              onClick={() => onSelectDay(win.solsticeDay.dayOfYear)}
-            >
-              <span className="solstice-ms-kicker">
-                <i className="dot dot-white" aria-hidden="true" />
-                {centerTitle}
-              </span>
-              <strong className="mono-val">{win.solsticeDay.dateLabel}</strong>
-              <small className="mono-dim">{formatDurationHM(win.solsticeDay.daylightHours)}</small>
-            </button>
-
-            {rightMilestone && (
+            {centerMs && (
               <button
                 type="button"
-                className={`solstice-ms-btn ${Math.abs(activePoint.offsetDays - rightMilestone.offsetDays) <= 1 ? 'is-active' : ''}`}
-                onClick={() => onSelectDay(rightMilestone.dayOfYear)}
+                className={`solstice-ms-btn ${activeRowIndex === solsticeRowIdx ? 'is-active' : ''}`}
+                onClick={() => onSelectDay(centerMs.raw.dayOfYear)}
+              >
+                <span className="solstice-ms-kicker">
+                  <i className="dot dot-white" aria-hidden="true" />
+                  {centerTitle}
+                </span>
+                <strong className="mono-val">{centerMs.raw.dateLabel}</strong>
+                <small className="mono-dim">{formatDurationHM(centerMs.raw.daylightHours)}</small>
+              </button>
+            )}
+
+            {rightMs && (
+              <button
+                type="button"
+                className={`solstice-ms-btn ${activeRowIndex === rightMsIdx ? 'is-active' : ''}`}
+                onClick={() => onSelectDay(rightMs.raw.dayOfYear)}
               >
                 <span className="solstice-ms-kicker">
                   <i className="dot dot-dusk" aria-hidden="true" />
                   {rightTitle}
                 </span>
-                <strong className="mono-val">{rightMilestone.dateLabel}</strong>
+                <strong className="mono-val">{rightMs.raw.dateLabel}</strong>
                 <small className="mono-dim">
-                  {formatHoursHHMM(
-                    win.isWinterForObserver ? rightMilestone.sunriseClockHours : rightMilestone.sunsetClockHours,
-                  )}
+                  {formatHoursHHMM(win.isWinterForObserver ? rightMs.sunriseH : rightMs.sunsetH)}
                 </small>
               </button>
             )}
           </div>
 
-          {/* Zoomed 55-day Aligned 3-Lane Scrubbable SVG Chart */}
+          {/* 3 Synchronized Zoomed Vertical Clock Columns — same exact minutes/pixel scale! */}
           <svg
             ref={svgRef}
             viewBox={`0 0 ${W} ${H}`}
-            className="solstice-chart-svg"
+            className="solstice-chart-svg is-vertical-scrub"
             role="img"
-            aria-label={`Zoomed 55-day chart around ${win.solsticeDay.dateLabel} showing Sunset, Solar Noon drift, and Sunrise curves. Drag horizontally to scrub dates.`}
+            aria-label="Interactive shearing hourglass diagram showing Sunrise, Solar Noon, and Sunset from top to bottom. Drag vertically to scrub dates, or drag the Clock Drift slider below to compare Ideal 24h vs Real Earth."
             onPointerDown={(e) => {
               draggingRef.current = true;
               e.currentTarget.setPointerCapture(e.pointerId);
-              pickDayFromPointer(e);
+              scrubHourglass(e);
             }}
             onPointerMove={(e) => {
-              if (draggingRef.current) pickDayFromPointer(e);
+              if (draggingRef.current) scrubHourglass(e);
             }}
             onPointerUp={() => {
               draggingRef.current = false;
             }}
           >
-            {/* Subtle lane dividers */}
-            <line x1={padL} y1={44} x2={W - padR} y2={44} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
-            <line x1={padL} y1={82} x2={W - padR} y2={82} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+            <defs>
+              <linearGradient id="hgDayLeft" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="#e8795e" stopOpacity="0.45" />
+                <stop offset="100%" stopColor="#f5a623" stopOpacity="0.22" />
+              </linearGradient>
+              <linearGradient id="hgDayRight" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="#f5a623" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#f5a623" stopOpacity="0.48" />
+              </linearGradient>
+            </defs>
 
-            {/* Solstice vertical reference hairline */}
+            {/* Column headers (left -> right = earlier -> later clock time) */}
+            <text x={col1X + colW / 2} y={11} textAnchor="middle" fill="#e8795e" fontSize="8" fontWeight="600">
+              SUNRISE →
+            </text>
+            <text x={col2X + colW / 2} y={11} textAnchor="middle" fill="#f5f5f7" fontSize="8" fontWeight="600">
+              SOLAR NOON →
+            </text>
+            <text x={col3X + colW / 2} y={11} textAnchor="middle" fill="#f5a623" fontSize="8" fontWeight="600">
+              SUNSET →
+            </text>
+
+            {/* Dark night backdrop for all 3 columns */}
+            <rect x={col1X} y={padT} width={colW} height={plotH} rx="4" fill="rgba(4,4,6,0.72)" />
+            <rect x={col2X} y={padT} width={colW} height={plotH} rx="4" fill="rgba(245,166,35,0.17)" />
+            <rect x={col3X} y={padT} width={colW} height={plotH} rx="4" fill="rgba(4,4,6,0.72)" />
+
+            {/* Subtle horizontal daylight continuity connectors across the compressed daytime gaps */}
+            <rect x={col1X + colW} y={padT} width={colGap} height={plotH} fill="rgba(245,166,35,0.10)" />
+            <rect x={col2X + colW} y={padT} width={colGap} height={plotH} fill="rgba(245,166,35,0.10)" />
+
+            {/* Golden Daylight Hourglass Shapes! */}
+            <path d={hourglassPaths.col1DayFill} fill="url(#hgDayLeft)" />
+            <path d={hourglassPaths.col3DayFill} fill="url(#hgDayRight)" />
+
+            {/* Ghost vertical "No Drift (Ideal 24h)" Noon reference line */}
             <line
-              x1={xOfOff(win.solsticeDay.offsetDays)}
-              y1={6}
-              x2={xOfOff(win.solsticeDay.offsetDays)}
-              y2={120}
+              x1={col2X + colW / 2}
+              y1={padT}
+              x2={col2X + colW / 2}
+              y2={padT + plotH}
               stroke="rgba(255,255,255,0.22)"
-              strokeDasharray="3 3"
+              strokeDasharray="2.5 2.5"
               strokeWidth="1"
             />
 
-            {/* Lane Labels (Left Axis) */}
-            <text x={padL - 6} y={22} textAnchor="end" fill="#f5a623" fontSize="8.5" fontWeight="600">
-              Sunset
-            </text>
-            <text x={padL - 6} y={33} textAnchor="end" fill="#71717a" fontSize="7.4" fontFamily="SF Mono, monospace">
-              {formatHoursHHMM(sunsetLane.minV)}
-            </text>
-
-            <text x={padL - 6} y={60} textAnchor="end" fill="#f5f5f7" fontSize="8.5" fontWeight="600">
-              Noon
-            </text>
-            <text x={padL - 6} y={71} textAnchor="end" fill="#71717a" fontSize="7.4" fontFamily="SF Mono, monospace">
-              {fmtSignedSec(win.solsticeDay.noonDriftSecPerDay)}
-            </text>
-
-            <text x={padL - 6} y={99} textAnchor="end" fill="#e8795e" fontSize="8.5" fontWeight="600">
-              Sunrise
-            </text>
-            <text x={padL - 6} y={110} textAnchor="end" fill="#71717a" fontSize="7.4" fontFamily="SF Mono, monospace">
-              {formatHoursHHMM(sunriseLane.maxV)}
-            </text>
-
-            {/* 3 Zoomed Curves (higher = later on clock) */}
-            <path d={sunsetLane.path} fill="none" stroke="#f5a623" strokeWidth="1.75" strokeLinejoin="round" />
-            <path d={noonLane.path} fill="none" stroke="#e4e4e7" strokeWidth="1.6" strokeLinejoin="round" />
-            <path d={sunriseLane.path} fill="none" stroke="#e8795e" strokeWidth="1.75" strokeLinejoin="round" />
-
-            {/* Highlight dots on Earliest Sunset & Latest Sunrise (or summer equivalents) */}
-            {win.isWinterForObserver && win.earliestSunset?.sunsetClockHours != null && (
-              <circle
-                cx={xOfOff(win.earliestSunset.offsetDays)}
-                cy={sunsetLane.yOf(win.earliestSunset.sunsetClockHours)}
-                r="3.4"
-                fill="#f5a623"
-                stroke="#09090b"
-                strokeWidth="1.2"
-              />
-            )}
-            {!win.isWinterForObserver && win.latestSunset?.sunsetClockHours != null && (
-              <circle
-                cx={xOfOff(win.latestSunset.offsetDays)}
-                cy={sunsetLane.yOf(win.latestSunset.sunsetClockHours)}
-                r="3.4"
-                fill="#f5a623"
-                stroke="#09090b"
-                strokeWidth="1.2"
-              />
-            )}
-            {win.isWinterForObserver && win.latestSunrise?.sunriseClockHours != null && (
-              <circle
-                cx={xOfOff(win.latestSunrise.offsetDays)}
-                cy={sunriseLane.yOf(win.latestSunrise.sunriseClockHours)}
-                r="3.4"
-                fill="#e8795e"
-                stroke="#09090b"
-                strokeWidth="1.2"
-              />
-            )}
-            {!win.isWinterForObserver && win.earliestSunrise?.sunriseClockHours != null && (
-              <circle
-                cx={xOfOff(win.earliestSunrise.offsetDays)}
-                cy={sunriseLane.yOf(win.earliestSunrise.sunriseClockHours)}
-                r="3.4"
-                fill="#e8795e"
-                stroke="#09090b"
-                strokeWidth="1.2"
+            {/* Shortest / Longest Day horizontal reference line */}
+            {solsticeRowIdx >= 0 && (
+              <line
+                x1={padL}
+                y1={yOfRowIdx(solsticeRowIdx)}
+                x2={W - padR}
+                y2={yOfRowIdx(solsticeRowIdx)}
+                stroke="rgba(255,255,255,0.24)"
+                strokeDasharray="3 3"
+                strokeWidth="1"
               />
             )}
 
-            {/* Live Scrub Playhead */}
-            {isCurrentInWindow && (
+            {/* Active selected day horizontal highlight band */}
+            {activeRowIndex >= 0 && (
+              <line
+                x1={padL}
+                y1={yOfRowIdx(activeRowIndex)}
+                x2={W - padR}
+                y2={yOfRowIdx(activeRowIndex)}
+                stroke="#f5f5f7"
+                strokeWidth="1.4"
+                opacity="0.85"
+              />
+            )}
+
+            {/* Crisp Sunrise, Solar Noon, and Sunset boundaries */}
+            <path d={hourglassPaths.riseLine} fill="none" stroke="#e8795e" strokeWidth="2.1" strokeLinejoin="round" />
+            <path d={hourglassPaths.noonLine} fill="none" stroke="#f5f5f7" strokeWidth="2.0" strokeLinejoin="round" />
+            <path d={hourglassPaths.setLine} fill="none" stroke="#f5a623" strokeWidth="2.1" strokeLinejoin="round" />
+
+            {/* Live animated extreme dots on Sunrise & Sunset curves — watch them GLIDE off Dec 21! */}
+            {leftMsIdx >= 0 && (
               <g>
                 <line
-                  x1={xOfOff(activePoint.offsetDays)}
-                  y1={4}
-                  x2={xOfOff(activePoint.offsetDays)}
-                  y2={120}
-                  stroke="#f5f5f7"
-                  strokeWidth="1.3"
+                  x1={win.isWinterForObserver ? hourglassPaths.setPts[leftMsIdx].x : hourglassPaths.risePts[leftMsIdx].x}
+                  y1={padT}
+                  x2={win.isWinterForObserver ? hourglassPaths.setPts[leftMsIdx].x : hourglassPaths.risePts[leftMsIdx].x}
+                  y2={padT + plotH}
+                  stroke={win.isWinterForObserver ? 'rgba(245,166,35,0.45)' : 'rgba(232,121,94,0.45)'}
+                  strokeDasharray="2 2"
+                  strokeWidth="1"
                 />
-                <circle cx={xOfOff(activePoint.offsetDays)} cy={6} r="2.6" fill="#f5f5f7" />
+                <circle
+                  cx={win.isWinterForObserver ? hourglassPaths.setPts[leftMsIdx].x : hourglassPaths.risePts[leftMsIdx].x}
+                  cy={yOfRowIdx(leftMsIdx)}
+                  r="4"
+                  fill={win.isWinterForObserver ? '#f5a623' : '#e8795e'}
+                  stroke="#09090b"
+                  strokeWidth="1.4"
+                />
               </g>
             )}
 
-            {/* X-axis date labels */}
-            {[win.points[0], leftMilestone, win.solsticeDay, rightMilestone, win.points[win.points.length - 1]]
-              .filter((p): p is SolsticeShiftPoint => Boolean(p))
-              .filter(
-                (p, idx, arr) =>
-                  idx === 0 || Math.abs(xOfOff(p.offsetDays) - xOfOff(arr[idx - 1].offsetDays)) > 36,
-              )
-              .map((p, idx, arr) => (
-                <text
-                  key={p.offsetDays}
-                  x={xOfOff(p.offsetDays)}
-                  y={132}
-                  textAnchor={idx === 0 ? 'start' : idx === arr.length - 1 ? 'end' : 'middle'}
-                  fill={p.offsetDays === win.solsticeDay.offsetDays ? '#f5f5f7' : '#71717a'}
-                  fontSize="7.6"
-                  fontFamily="SF Mono, JetBrains Mono, monospace"
-                >
-                  {p.dateLabel}
-                </text>
-              ))}
+            {rightMsIdx >= 0 && (
+              <g>
+                <line
+                  x1={win.isWinterForObserver ? hourglassPaths.risePts[rightMsIdx].x : hourglassPaths.setPts[rightMsIdx].x}
+                  y1={padT}
+                  x2={win.isWinterForObserver ? hourglassPaths.risePts[rightMsIdx].x : hourglassPaths.setPts[rightMsIdx].x}
+                  y2={padT + plotH}
+                  stroke={win.isWinterForObserver ? 'rgba(232,121,94,0.45)' : 'rgba(245,166,35,0.45)'}
+                  strokeDasharray="2 2"
+                  strokeWidth="1"
+                />
+                <circle
+                  cx={win.isWinterForObserver ? hourglassPaths.risePts[rightMsIdx].x : hourglassPaths.setPts[rightMsIdx].x}
+                  cy={yOfRowIdx(rightMsIdx)}
+                  r="4"
+                  fill={win.isWinterForObserver ? '#e8795e' : '#f5a623'}
+                  stroke="#09090b"
+                  strokeWidth="1.4"
+                />
+              </g>
+            )}
+
+            {/* Left Y-axis Calendar Dates (top -> bottom) */}
+            {[0, leftMsIdx, solsticeRowIdx, rightMsIdx, shearedData.rows.length - 1]
+              .filter((idx) => idx >= 0 && idx < shearedData.rows.length)
+              .sort((a, b) => a - b)
+              .filter((idx, i, arr) => i === 0 || Math.abs(yOfRowIdx(idx) - yOfRowIdx(arr[i - 1])) > 16)
+              .map((idx) => {
+                const row = shearedData.rows[idx];
+                const isKey = idx === solsticeRowIdx || idx === leftMsIdx || idx === rightMsIdx;
+                return (
+                  <text
+                    key={row.raw.offsetDays}
+                    x={padL - 5}
+                    y={yOfRowIdx(idx) + 3}
+                    textAnchor="end"
+                    fill={idx === solsticeRowIdx ? '#f5f5f7' : isKey ? '#d4d4d8' : '#71717a'}
+                    fontSize="7.6"
+                    fontWeight={isKey ? '600' : '400'}
+                    fontFamily="SF Mono, JetBrains Mono, monospace"
+                  >
+                    {row.raw.dateLabel}
+                  </text>
+                );
+              })}
           </svg>
 
-          {/* Live Daily "Tug-of-War" Physics Meter */}
-          <div className="tug-card">
-            <div className="tug-header">
-              <span className="tug-title">Daily Tug-of-War · {activePoint.dateLabel}</span>
-              <span className="mono-dim">Up = later on clock</span>
+          {/* THE INTERACTIVE "AHA!" CONTROL: Shear Slider from Ideal 24h Clock -> Real Earth! */}
+          <div className="drift-shear-box">
+            <div className="drift-shear-top">
+              <button
+                type="button"
+                className={`drift-preset-pill ${driftAmount < 0.05 ? 'is-active' : ''}`}
+                onClick={() => setDriftAmount(0)}
+              >
+                Ideal 24h (No Drift)
+              </button>
+              <span className="mono-dim">{Math.round(driftAmount * 100)}%</span>
+              <button
+                type="button"
+                className={`drift-preset-pill ${driftAmount > 0.95 ? 'is-active' : ''}`}
+                onClick={() => setDriftAmount(1)}
+              >
+                Real Earth ({shearedData.totalNoonShiftMin >= 0 ? '+' : ''}
+                {shearedData.totalNoonShiftMin}m)
+              </button>
             </div>
 
-            <div className="tug-row">
-              <span className="tug-label">Noon clock slide</span>
-              <div className="tug-bar-track" aria-hidden="true">
-                <span className="tug-bar-fill is-noon" style={{ width: `${clampBarPct(noonRate)}%` }} />
-              </div>
-              <strong className="mono-val tug-val">{fmtSignedSec(noonRate)}</strong>
+            <div className="slider-wrap">
+              <input
+                type="range"
+                aria-label="Simulate Solar Noon clock drift from 0% ideal 24-hour sun to 100% real Earth"
+                min={0}
+                max={1}
+                step={0.02}
+                value={driftAmount}
+                onChange={(e) => setDriftAmount(parseFloat(e.target.value))}
+              />
             </div>
 
-            <div className="tug-row">
-              <span className="tug-label">½ Daylight change</span>
-              <div className="tug-bar-track" aria-hidden="true">
-                <span
-                  className={`tug-bar-fill ${halfDayRate >= 0 ? 'is-grow' : 'is-shrink'}`}
-                  style={{ width: `${clampBarPct(halfDayRate)}%` }}
-                />
-              </div>
-              <strong className="mono-val tug-val">{fmtSignedSec(halfDayRate)}</strong>
-            </div>
-
-            <div className="tug-verdict">
-              <span>
-                Sunset:{' '}
-                <strong className="mono-val">
-                  {setRate !== null ? fmtSignedSec(setRate) : '—'}
-                </strong>{' '}
-                <em>
-                  {setRate === null
-                    ? ''
-                    : Math.abs(setRate) < 2.5
-                      ? win.isWinterForObserver
-                        ? '(Earliest!)'
-                        : '(Latest!)'
-                      : setRate > 0
-                        ? '(later)'
-                        : '(earlier)'}
-                </em>
-              </span>
-              <span>
-                Sunrise:{' '}
-                <strong className="mono-val">
-                  {riseRate !== null ? fmtSignedSec(riseRate) : '—'}
-                </strong>{' '}
-                <em>
-                  {riseRate === null
-                    ? ''
-                    : Math.abs(riseRate) < 2.5
-                      ? win.isWinterForObserver
-                        ? '(Latest!)'
-                        : '(Earliest!)'
-                      : riseRate > 0
-                        ? '(later)'
-                        : '(earlier)'}
-                </em>
-              </span>
-            </div>
+            <p className="hourglass-caption">
+              {driftAmount < 0.12 ? (
+                <>
+                  <strong>Perfect symmetry:</strong> With no clock drift, Solar Noon stays straight vertical and{' '}
+                  <strong>{centerMs?.raw.dateLabel}</strong> is simultaneously {leftTitle}, {centerTitle}, and{' '}
+                  {rightTitle}.
+                </>
+              ) : driftAmount > 0.88 ? (
+                <>
+                  <strong>Real Earth leans right:</strong> Solar Noon slides{' '}
+                  <strong>
+                    {shearedData.totalNoonShiftMin >= 0 ? '+' : ''}
+                    {shearedData.totalNoonShiftMin} min later
+                  </strong>
+                  , tilting the golden hourglass — pushing <strong>{leftTitle}</strong> up to{' '}
+                  <strong>{leftMs?.raw.dateLabel}</strong> and <strong>{rightTitle}</strong> down to{' '}
+                  <strong>{rightMs?.raw.dateLabel}</strong>!
+                </>
+              ) : (
+                <>
+                  <strong>Watch the dots slide!</strong> Every day has the exact same daylight length — tilting Solar
+                  Noon sideways shifts the pinch points off <strong>{centerMs?.raw.dateLabel}</strong>.
+                </>
+              )}
+            </p>
           </div>
         </>
       )}

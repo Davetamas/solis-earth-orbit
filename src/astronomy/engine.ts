@@ -152,6 +152,9 @@ export interface SunPathPoint {
 export interface AnnualDayPoint {
   dayOfYear: number;
   daylightHours: number;
+  sunriseClockHours: number | null; // Local standard/zone clock hours (continuous, no DST jump)
+  noonClockHours: number;
+  sunsetClockHours: number | null;
   noonAltitudeDeg: number;
   declinationDeg: number;
   equationOfTimeMin: number;
@@ -793,7 +796,7 @@ function wrapHourDiff(a: number, b: number): number {
 }
 
 /**
- * Compute 365-day annual daylight, Sun distance, & Solar Noon clock-shift profile.
+ * Compute 365-day annual daylight, sunrise/noon/sunset times, Sun distance, & Solar Noon clock-shift profile.
  */
 export function computeAnnualProfile(
   latitudeDeg: number,
@@ -801,7 +804,10 @@ export function computeAnnualProfile(
   obliquityDeg: number = EARTH_DEFAULT_OBLIQUITY_DEG,
   eccentricity: number = EARTH_ECCENTRICITY,
   stepDays = 3,
+  timeZone?: string,
 ): AnnualDayPoint[] {
+  // Use standard (winter/reference) timezone offset across the year so curves show pure astronomical motion without artificial 1h DST cliffs
+  const refTz = resolveTimeZoneInfo(15, longitudeDeg, timeZone);
   const result: AnnualDayPoint[] = [];
   for (let doy = 1; doy <= DAYS_IN_YEAR + 1; doy += stepDays) {
     const clampedDoy = Math.min(doy, DAYS_IN_YEAR);
@@ -811,9 +817,17 @@ export function computeAnnualProfile(
     const sum = computeDaySummary(clampedDoy, latitudeDeg, longitudeDeg, obliquityDeg, eccentricity);
     // Solar Noon clock shift = -EoT; derivative (+sec/day) tells how fast Noon slides LATER on the clock!
     const noonDriftSecPerDay = (-(orbNext.equationOfTimeMin - orbPrev.equationOfTimeMin) / 2) * 60;
+    const noonClockHours = normalizeHours(sum.solarNoonUtcHours + refTz.offsetHours);
+    const sunriseClockHours =
+      sum.sunriseUtcHours !== null ? normalizeHours(sum.sunriseUtcHours + refTz.offsetHours) : null;
+    const sunsetClockHours =
+      sum.sunsetUtcHours !== null ? normalizeHours(sum.sunsetUtcHours + refTz.offsetHours) : null;
     result.push({
       dayOfYear: clampedDoy,
       daylightHours: sum.daylightHours,
+      sunriseClockHours,
+      noonClockHours,
+      sunsetClockHours,
       noonAltitudeDeg: sum.solarNoonAltitudeDeg,
       declinationDeg: orb.solarDeclinationDeg,
       equationOfTimeMin: orb.equationOfTimeMin,
