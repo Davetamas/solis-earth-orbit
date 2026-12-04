@@ -325,6 +325,26 @@ button {
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* In full-screen Local Sky mode, keep telemetry in a sleek compact horizontal dock so the 3D sky fills ~78% of screen! */
+.workspace.mode-sky .sky-telemetry-panel {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.15fr) minmax(280px, 1.15fr) minmax(320px, 1.25fr);
+  align-items: stretch;
+  gap: 0.55rem;
+  padding: 0.55rem 0.9rem;
+}
+
+.workspace.mode-sky .sun-schedule-bar,
+.workspace.mode-sky .metrics-grid,
+.workspace.mode-sky .gauges-row {
+  height: 100%;
+}
+
+.workspace.mode-sky .insolation-svg,
+.workspace.mode-sky .annual-chart-svg {
+  max-height: 76px;
+}
+
 .viewport-pane {
   position: relative;
   min-width: 0;
@@ -550,6 +570,27 @@ button {
 
 .sky-top-overlay > * {
   pointer-events: auto;
+}
+
+.sky-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+}
+
+.sky-top-overlay .sky-cam-pills .cam-pill {
+  background: transparent;
+  border-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  padding: 0.26rem 0.58rem;
+}
+
+.sky-top-overlay .sky-cam-pills .cam-pill.is-active {
+  background: var(--surface-invert);
+  color: var(--text-invert);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
 }
 
 .sky-location-badge {
@@ -831,6 +872,7 @@ button {
 .annual-chart-svg {
   width: 100%;
   height: auto;
+  max-height: 112px;
   display: block;
 }
 
@@ -2068,6 +2110,11 @@ button {
   .brand-sub,
   .location-trigger-coords {
     display: none;
+  }
+
+  .workspace.mode-sky .sky-telemetry-panel {
+    display: flex;
+    flex-direction: column;
   }
 
   .time-deck {

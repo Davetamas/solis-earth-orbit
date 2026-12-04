@@ -31,6 +31,7 @@ import {
   createSunShaderMaterial,
 } from './earthShader';
 import { createEarthTextures, type EarthTextureBundle } from './earthTextures';
+import { createPhotorealisticSkyMaterial } from './SkyDomeController';
 import { VRSpatialConsole, type VREnvironmentMode } from './VRSpatialConsole';
 
 export interface VRSimState {
@@ -110,97 +111,6 @@ function makeCompassBadge(letter: string, color: string): THREE.Sprite {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
   sp.scale.set(1.15, 1.15, 1);
   return sp;
-}
-
-function createVRSkyShaderMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uSunDir: { value: new THREE.Vector3(0, 0.5, 0.86) },
-      uSunAlt: { value: 30.0 },
-      uStarRot: { value: new THREE.Matrix3() },
-    },
-    side: THREE.BackSide,
-    depthWrite: false,
-    vertexShader: /* glsl */ `
-      varying vec3 vLocalDir;
-      void main() {
-        vLocalDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uSunDir;
-      uniform float uSunAlt;
-      uniform mat3 uStarRot;
-      varying vec3 vLocalDir;
-
-      float hash31(vec3 p) {
-        p = fract(p * vec3(443.897, 441.423, 437.195));
-        p += dot(p, p.yzx + 19.19);
-        return fract((p.x + p.y) * p.z);
-      }
-
-      float starLayer(vec3 p, float scale, float density) {
-        vec3 sp = p * scale;
-        vec3 id = floor(sp);
-        vec3 f = fract(sp) - 0.5;
-        float rnd = hash31(id);
-        if (rnd < density) return 0.0;
-        vec3 offset = vec3(
-          hash31(id + 11.3) - 0.5,
-          hash31(id + 27.9) - 0.5,
-          hash31(id + 43.1) - 0.5
-        ) * 0.6;
-        float d = length(f - offset);
-        float size = mix(0.05, 0.115, fract(rnd * 97.3));
-        return smoothstep(size, 0.0, d) * mix(0.45, 1.0, fract(rnd * 53.7));
-      }
-
-      void main() {
-        vec3 dir = normalize(vLocalDir);
-        vec3 sunDir = normalize(uSunDir);
-
-        if (dir.y < -0.02) {
-          gl_FragColor = vec4(0.02, 0.035, 0.07, 1.0);
-          return;
-        }
-
-        float elev = clamp(dir.y, 0.0, 1.0);
-        float sunCos = max(dot(dir, sunDir), 0.0);
-
-        float dayT = smoothstep(-4.0, 14.0, uSunAlt);
-        float twilightT = exp(-pow((uSunAlt + 1.5) / 8.5, 2.0));
-        float goldenT = exp(-pow((uSunAlt - 3.0) / 9.0, 2.0));
-        float nightT = smoothstep(-1.0, -14.0, uSunAlt);
-
-        vec3 zenithCol = mix(vec3(0.015, 0.03, 0.09), vec3(0.10, 0.36, 0.78), dayT);
-        zenithCol = mix(zenithCol, vec3(0.08, 0.14, 0.34), twilightT * 0.65);
-
-        vec3 horizonCol = mix(vec3(0.04, 0.07, 0.15), vec3(0.56, 0.78, 0.96), dayT);
-        horizonCol = mix(horizonCol, vec3(0.78, 0.34, 0.22), twilightT * 0.84);
-
-        float horizonCurve = pow(1.0 - elev, 2.3);
-        vec3 sky = mix(zenithCol, horizonCol, horizonCurve);
-
-        float sunVisible = smoothstep(-10.0, 3.0, uSunAlt);
-        vec3 mieCol = mix(vec3(1.0, 0.45, 0.16), vec3(1.0, 0.96, 0.86), smoothstep(-1.0, 18.0, uSunAlt));
-        sky += mieCol * pow(sunCos, 6.0) * (0.25 * dayT + 0.55 * goldenT + 0.30 * twilightT) * sunVisible;
-        sky += vec3(1.0, 0.96, 0.84) * pow(sunCos, 52.0) * 0.65 * smoothstep(-2.0, 6.0, uSunAlt);
-
-        float antiSun = max(dot(dir, -sunDir), 0.0);
-        sky += vec3(0.58, 0.26, 0.46) * pow(antiSun, 2.5) * horizonCurve * twilightT * 0.35;
-
-        if (nightT > 0.01) {
-          vec3 cDir = normalize(uStarRot * dir);
-          float s1 = starLayer(cDir, 30.0, 0.935);
-          float s2 = starLayer(cDir + 1.9, 54.0, 0.955) * 0.65;
-          sky += vec3(0.9, 0.95, 1.0) * (s1 + s2) * nightT * smoothstep(0.02, 0.2, elev) * 1.15;
-        }
-
-        gl_FragColor = vec4(sky, 1.0);
-      }
-    `,
-  });
 }
 
 function makeVRAngleBadge(deg: number): THREE.Sprite {
@@ -585,7 +495,7 @@ export class VRObservatoryController {
     this.skyGroup.visible = false;
     this.scene.add(this.skyGroup);
 
-    this.skyMat = createVRSkyShaderMaterial();
+    this.skyMat = createPhotorealisticSkyMaterial(false);
     const skySphere = new THREE.Mesh(new THREE.SphereGeometry(SKY_DOME_R, 64, 48), this.skyMat);
     this.skyGroup.add(skySphere);
 
@@ -1697,6 +1607,7 @@ export class VRObservatoryController {
     }
 
     this.sunMat.uniforms.uTime.value = elapsed;
+    this.skyMat.uniforms.uTime.value = elapsed;
     this.cloudsMesh.rotation.y += dt * 0.008;
     this.earthMat.uniforms.uCloudOffsetU.value = (this.cloudsMesh.rotation.y / (Math.PI * 2)) % 1;
 

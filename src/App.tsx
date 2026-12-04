@@ -41,7 +41,7 @@ import { LocationPickerPopover } from './components/LocationPickerPopover';
 import { SettingsPopover } from './components/SettingsPopover';
 import { TimeDeck, type MotionMode } from './components/TimeDeck';
 import { VRLaunchPopover } from './components/VRLaunchPopover';
-import { SkyDomeController, type SkyDomeOptions } from './three/SkyDomeController';
+import { SkyDomeController, type SkyCameraPreset, type SkyDomeOptions } from './three/SkyDomeController';
 import {
   SpaceSceneController,
   type SpaceCameraMode,
@@ -84,6 +84,7 @@ export function App() {
   // View & UI panel state — start in Full Orbit with static camera so scrubbing the year clearly reveals axial tilt
   const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [cameraMode, setCameraMode] = useState<SpaceCameraMode>('orbit');
+  const [skyCameraPreset, setSkyCameraPreset] = useState<SkyCameraPreset>('dome');
   const [followEarth, setFollowEarth] = useState<boolean>(false);
   const [locationOpen, setLocationOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
@@ -760,15 +761,38 @@ export function App() {
                   </span>
                 </div>
               </div>
-              <button
-                type="button"
-                className="cam-pill"
-                title="Reset sky dome camera angle"
-                onClick={() => skyCtrlRef.current?.resetCameraForHemisphere(latitude)}
-              >
-                <RotateCcw size={12} aria-hidden="true" />
-                <span>Reset View</span>
-              </button>
+              <div className="sky-top-actions">
+                <div className="camera-pills sky-cam-pills" role="group" aria-label="Local sky camera viewpoint">
+                  {(
+                    [
+                      { id: 'dome', label: 'Dome' },
+                      { id: 'terrace', label: 'Terrace' },
+                    ] as const
+                  ).map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`cam-pill ${skyCameraPreset === p.id ? 'is-active' : ''}`}
+                      aria-pressed={skyCameraPreset === p.id}
+                      onClick={() => {
+                        setSkyCameraPreset(p.id);
+                        skyCtrlRef.current?.setCameraPreset(p.id, latitude);
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="cam-pill"
+                  title="Reset sky dome camera angle"
+                  onClick={() => skyCtrlRef.current?.resetCameraForHemisphere(latitude)}
+                >
+                  <RotateCcw size={12} aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              </div>
             </div>
 
             {/* Sky Path Color Legend */}
