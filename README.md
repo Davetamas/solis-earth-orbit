@@ -4,10 +4,8 @@ An interactive, astronomically accurate 3D web observatory built with **React 19
 
 ## What You Can Explore
 
-- **True 1:1 Astronomical Scale & Diagram Scale**:
-  - Toggle seamlessly between **True 1:1 Scale** (`1 unit = 6,371 km` — exact `109.3×` Sun-to-Earth size ratio, `23,481` Earth radii to the Sun, `0.53°` apparent Sun width, `8m 20s` light travel time, Earth's Moon at its real `384,400 km` orbit, Mercury/Venus/Mars inner solar system rings, and the `2.5M km` Perihelion–Aphelion focal offset) and **Diagram Scale** (enlarged textbook proportions) using a logarithmic depth buffer and Powers-of-Ten camera fly-ins.
-  - Dedicated **`Earth + Moon`** and **`Earth → Sun`** camera presets let you experience the real 384,400 km Earth–Moon separation and look past Earth's sunrise limb across 150 million km at the true `0.53°` solar disc.
-- **Synchronized Split Observatory**: Watch Earth orbit and spin in 3D space side-by-side with a real-time 3D **Local Sky Dome & Sundial** from any spot on Earth.
+- **Synchronized Split Observatory**: Watch Earth orbit and spin in 3D space (in clear Observatory proportions with exact orbital angles and eccentricity) side-by-side with a real-time 3D **Local Sky Dome & Sundial** from any spot on Earth.
+- **Exact Daily Ephemeris & 365-Day Distance Curve**: Jean Meeus (Ch. 25) Julian ephemeris computes daily Earth–Sun distance within ~0.00005 AU (147.10M km at Jan 3 Perihelion to 152.10M km at Jul 4 Aphelion), orbital speed, light travel time, and an interactive **`Daylight | Sun Dist`** annual chart—plus an optional **Exaggerate Ellipse (9×)** toggle in Lab & Layers to visualize Earth's subtle 0.0167 eccentricity.
 - **Pick Any Spot on Earth**:
   - Click directly anywhere on the 3D Earth globe (raycast to exact Latitude & Longitude).
   - Click or drag anywhere on the live **2D World Day/Night Terminator Map**.

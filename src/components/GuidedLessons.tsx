@@ -6,7 +6,7 @@ import {
   MARCH_EQUINOX_DOY,
   PERIHELION_DOY,
 } from '../astronomy/engine';
-import type { SpaceCameraMode, SpaceScaleMode } from '../three/SpaceSceneController';
+import type { SpaceCameraMode } from '../three/SpaceSceneController';
 
 export interface LessonStep {
   id: string;
@@ -23,7 +23,6 @@ export interface LessonStep {
     locationName?: string;
     locationRegion?: string;
     cameraMode: SpaceCameraMode;
-    scaleMode?: SpaceScaleMode;
     viewMode: 'split' | 'space' | 'sky';
     obliquityDeg?: number;
     playing?: boolean;
@@ -47,7 +46,6 @@ export const GUIDED_LESSONS: LessonStep[] = [
       dayOfYear: MARCH_EQUINOX_DOY,
       utcHours: 12,
       cameraMode: 'orbit',
-      scaleMode: 'diagram',
       viewMode: 'split',
       obliquityDeg: EARTH_DEFAULT_OBLIQUITY_DEG,
       playing: true,
@@ -156,23 +154,22 @@ export const GUIDED_LESSONS: LessonStep[] = [
   },
   {
     id: 'distance-myth',
-    title: '6. True Cosmic Scale & Distance Myth',
+    title: '6. Busting the Distance & Oval Myth',
     tag: 'Jan 3 · Perihelion (147.1M km)',
-    body: 'In True 1:1 Scale, the Sun is 109× wider than Earth yet sits 149.6 million km (107 Sun widths!) away—light takes 8m 20s to cross the gap. Notice the pink apsidal line: January 3 is Perihelion, 5 million km CLOSER than July!',
-    takeaway: 'Earth’s true eccentricity (0.0167) is nearly circular, shifting the Sun 2.5M km off-center. That tiny distance swing is vastly outweighed by axial tilt’s dramatic sunlight-angle and day-length changes.',
-    experiment: 'Click “Earth → Sun” above to look straight across 147M km at the real 0.54° Sun, or “Earth + Moon” to see our Moon 384,400 km away!',
+    body: 'Textbooks often draw Earth’s orbit as a stretched oval, so it surprises almost everyone that Earth’s real orbit (eccentricity 0.0167) is 99.986% circular! Here we exaggerate it 9× so you can see the Sun sits off-center—making January 3 (Northern Winter!) our CLOSEST day to the Sun.',
+    takeaway: 'Earth swings from 147.1M km in January to 152.1M km in July (a 5.0M km shift). That tiny 3.3% distance change is completely outweighed by Earth’s 23.4° axial tilt.',
+    experiment: 'Click the “Sun Dist” tab in the bottom-right chart to see the exact 365-day distance curve, or toggle “Exaggerate Ellipse (9×)” in Lab & Layers!',
     setup: {
       dayOfYear: PERIHELION_DOY,
-      utcHours: 12.0,
+      utcHours: 17.25,
       cameraMode: 'orbit',
-      scaleMode: 'true',
       viewMode: 'split',
       obliquityDeg: EARTH_DEFAULT_OBLIQUITY_DEG,
       playing: false,
       showAxis: true,
       showLatCircles: true,
       showSunRays: true,
-      exaggerateEccentricity: false,
+      exaggerateEccentricity: true,
     },
   },
   {
