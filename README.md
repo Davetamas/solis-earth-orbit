@@ -17,6 +17,10 @@ An interactive, astronomically accurate 3D web observatory built with **React 19
   - Interactive **365-Day Annual Daylight Curve** you can scrub directly.
 - **Custom GLSL Shaders & Offline-Ready Natural Earth Globe**:
   - High-resolution procedural Earth maps generated directly from Natural Earth 50m coastline TopoJSON (`world-atlas`), featuring biome terrain, ocean specular glint, animated drifting clouds, Rayleigh Fresnel atmospheric scattering, copper twilight terminator glow, and night-side city lights.
+- **Immersive WebXR VR Mode (`VR` / `Enter VR`)**:
+  - Works natively in **Meta Quest Browser**, **Apple Vision Pro Safari (WebXR)**, **Pico Browser**, and **PCVR/SteamVR** over HTTPS — plus includes a **Desktop VR Room Preview** so you can explore the VR space without a headset.
+  - Switch inside VR via the floating 3D cockpit console between **Orbit Orrery (Room Scale)**, **Giant Earth (1.35m Hologram)**, and **360° Local Sky Dome**, point your VR controller laser directly at Earth to pick any location, drag Day / Local Time / Axial Tilt bars with your trigger, and glide/snap-turn with thumbsticks.
+- **Clickable Sunrise · Solar Noon · Sunset Schedule**: Real local wall-clock times with automatic IANA Daylight Saving Time transitions and one-click jumps directly to Sunrise, Solar Noon, or Sunset.
 - **What-If Axial Tilt Lab**: Slide Earth's obliquity from `0°` (seasons vanish completely!) to `85°` (extreme sideways seasons) and watch the Tropics, Polar Circles, terminator, and sky arcs dynamically adapt.
 - **7-Chapter Interactive Learning Guide**: Non-blocking guided tour covering fixed axial tilt, solstices, equinoxes, hemisphere flipping, beam concentration physics, busting the distance myth, and the Midnight Sun.
 

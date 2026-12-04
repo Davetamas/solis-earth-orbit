@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Compass,
+  Glasses,
   Globe2,
   Lock,
   MapPin,
@@ -13,6 +14,7 @@ import {
   Sunrise,
   Sunset,
   Unlock,
+  X,
 } from 'lucide-react';
 import {
   DAYS_IN_YEAR,
@@ -38,12 +40,14 @@ import { InsolationBeamGauge } from './components/InsolationBeamGauge';
 import { LocationPickerPopover } from './components/LocationPickerPopover';
 import { SettingsPopover } from './components/SettingsPopover';
 import { TimeDeck, type MotionMode } from './components/TimeDeck';
+import { VRLaunchPopover } from './components/VRLaunchPopover';
 import { SkyDomeController, type SkyDomeOptions } from './three/SkyDomeController';
 import {
   SpaceSceneController,
   type SpaceCameraMode,
   type SpaceVisualOptions,
 } from './three/SpaceSceneController';
+import { VRObservatoryController, type VRSimState } from './three/VRObservatoryController';
 
 type ViewMode = 'split' | 'space' | 'sky';
 
@@ -83,6 +87,10 @@ export function App() {
   const [followEarth, setFollowEarth] = useState<boolean>(false);
   const [locationOpen, setLocationOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [vrMenuOpen, setVrMenuOpen] = useState<boolean>(false);
+  const [xrSupported, setXrSupported] = useState<boolean>(false);
+  const [vrActiveMode, setVrActiveMode] = useState<'none' | 'headset' | 'preview'>('none');
+  const [vrError, setVrError] = useState<string | null>(null);
   const [lessonIndex, setLessonIndex] = useState<number | null>(null);
   const [hoverCoords, setHoverCoords] = useState<{
     lat: number;
@@ -111,8 +119,10 @@ export function App() {
   // 3D WebGL Controller Refs
   const spaceContainerRef = useRef<HTMLDivElement>(null);
   const skyContainerRef = useRef<HTMLDivElement>(null);
+  const vrMountRef = useRef<HTMLDivElement>(null);
   const spaceCtrlRef = useRef<SpaceSceneController | null>(null);
   const skyCtrlRef = useRef<SkyDomeController | null>(null);
+  const vrCtrlRef = useRef<VRObservatoryController | null>(null);
 
   // Derived astronomical state (exact physics)
   const orbital = useMemo(
@@ -218,12 +228,119 @@ export function App() {
     return () => cancelAnimationFrame(id);
   }, [viewMode]);
 
-  // Animation loop when simulation is playing
+  // Detect WebXR immersive-vr headset capability
+  useEffect(() => {
+    let mounted = true;
+    if (typeof navigator !== 'undefined' && navigator.xr) {
+      navigator.xr
+        .isSessionSupported('immersive-vr')
+        .then((supported) => {
+          if (mounted) setXrSupported(supported);
+        })
+        .catch(() => {
+          if (mounted) setXrSupported(false);
+        });
+    }
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const getCurrentVRState = useCallback(
+    (): VRSimState => ({
+      dayOfYear,
+      utcHours,
+      obliquityDeg,
+      latitude,
+      longitude,
+      locationName,
+      locationRegion,
+      timeZone,
+      playing,
+      motionMode,
+    }),
+    [dayOfYear, utcHours, obliquityDeg, latitude, longitude, locationName, locationRegion, timeZone, playing, motionMode],
+  );
+
+  const syncFromVR = useCallback((st: VRSimState) => {
+    setDayOfYear(st.dayOfYear);
+    setUtcHours(st.utcHours);
+    setObliquityDeg(st.obliquityDeg);
+    setLatitude(st.latitude);
+    setLongitude(st.longitude);
+    setLocationName(st.locationName);
+    setLocationRegion(st.locationRegion);
+    setTimeZone(st.timeZone);
+    setPlaying(st.playing);
+    setMotionMode(st.motionMode);
+  }, []);
+
+  const closeVR = useCallback(() => {
+    vrCtrlRef.current?.dispose();
+    vrCtrlRef.current = null;
+    setVrActiveMode('none');
+  }, []);
+
+  const handleEnterHeadsetVR = useCallback(() => {
+    const mount = vrMountRef.current;
+    if (!mount) return;
+    setVrError(null);
+    setVrMenuOpen(false);
+    setLocationOpen(false);
+    setSettingsOpen(false);
+    vrCtrlRef.current?.dispose();
+
+    const ctrl = new VRObservatoryController(mount, getCurrentVRState(), {
+      onStateChange: syncFromVR,
+      onExit: closeVR,
+    });
+    vrCtrlRef.current = ctrl;
+    setVrActiveMode('headset');
+
+    ctrl.startXRSession().catch((err) => {
+      ctrl.dispose();
+      vrCtrlRef.current = null;
+      setVrActiveMode('none');
+      setVrError(err instanceof Error ? err.message : 'Unable to start WebXR session.');
+      setVrMenuOpen(true);
+    });
+  }, [getCurrentVRState, syncFromVR, closeVR]);
+
+  const handleEnterDesktopVRPreview = useCallback(() => {
+    const mount = vrMountRef.current;
+    if (!mount) return;
+    setVrError(null);
+    setVrMenuOpen(false);
+    setLocationOpen(false);
+    setSettingsOpen(false);
+    vrCtrlRef.current?.dispose();
+
+    const ctrl = new VRObservatoryController(mount, getCurrentVRState(), {
+      onStateChange: syncFromVR,
+      onExit: closeVR,
+    });
+    vrCtrlRef.current = ctrl;
+    setVrActiveMode('preview');
+    requestAnimationFrame(() => {
+      ctrl.handleResize();
+      ctrl.startDesktopPreview();
+    });
+  }, [getCurrentVRState, syncFromVR, closeVR]);
+
+  // Dispose VR controller if component unmounts
+  useEffect(() => {
+    return () => {
+      vrCtrlRef.current?.dispose();
+      vrCtrlRef.current = null;
+    };
+  }, []);
+
+  // Animation loop when desktop simulation is playing (paused while VR drives its own loop)
   const simParamsRef = useRef({ playing, motionMode, speedMultiplier, dayOfYear, utcHours });
   simParamsRef.current = { playing, motionMode, speedMultiplier, dayOfYear, utcHours };
 
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || vrActiveMode !== 'none') return;
     let rafId = 0;
     let lastTime = performance.now();
 
@@ -363,14 +480,19 @@ export function App() {
       } else if (e.key === '3') {
         setViewMode('sky');
       } else if (e.key === 'Escape') {
+        if (vrActiveMode !== 'none') {
+          closeVR();
+          return;
+        }
         setLocationOpen(false);
         setSettingsOpen(false);
+        setVrMenuOpen(false);
         setLessonIndex(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [vrActiveMode, closeVR]);
 
   const hemisphereSeason = latitude >= 0 ? orbital.northSeasonLabel : orbital.southSeasonLabel;
   const dateInfo = formatDayOfYear(dayOfYear);
@@ -445,11 +567,30 @@ export function App() {
 
           <button
             type="button"
+            className={`action-pill vr-trigger-pill ${vrMenuOpen || vrActiveMode !== 'none' ? 'is-active' : ''}`}
+            aria-expanded={vrMenuOpen}
+            onClick={() => {
+              if (xrSupported) {
+                handleEnterHeadsetVR();
+              } else {
+                setVrMenuOpen((o) => !o);
+                setLocationOpen(false);
+                setSettingsOpen(false);
+              }
+            }}
+          >
+            <Glasses size={15} aria-hidden="true" className="icon-cyan" />
+            <span>{xrSupported ? 'Enter VR' : 'VR'}</span>
+          </button>
+
+          <button
+            type="button"
             className={`action-pill ${settingsOpen ? 'is-active' : ''}`}
             aria-expanded={settingsOpen}
             onClick={() => {
               setSettingsOpen((o) => !o);
               setLocationOpen(false);
+              setVrMenuOpen(false);
             }}
           >
             <SlidersHorizontal size={14} aria-hidden="true" />
@@ -821,7 +962,38 @@ export function App() {
           skyOptions={skyOptions}
           onChangeSkyOptions={(opts) => setSkyOptions((p) => ({ ...p, ...opts }))}
         />
+
+        <VRLaunchPopover
+          open={vrMenuOpen}
+          xrSupported={xrSupported}
+          vrError={vrError}
+          onClose={() => setVrMenuOpen(false)}
+          onEnterHeadsetVR={handleEnterHeadsetVR}
+          onEnterDesktopPreview={handleEnterDesktopVRPreview}
+        />
       </main>
+
+      {/* Dedicated WebXR & Desktop VR Preview Stage (kept mounted so startXRSession runs inside click gesture) */}
+      <div
+        className={`vr-stage-overlay ${vrActiveMode !== 'none' ? 'is-open' : ''}`}
+        aria-hidden={vrActiveMode === 'none'}
+      >
+        <div ref={vrMountRef} className="vr-stage-mount" />
+        {vrActiveMode === 'preview' && (
+          <div className="vr-preview-hud">
+            <div className="vr-preview-badge">
+              <Glasses size={15} aria-hidden="true" className="icon-cyan" />
+              <span>
+                <strong>VR Room Preview (Desktop)</strong> · Drag to look around · Click &amp; drag directly on the 3D console or Earth
+              </span>
+            </div>
+            <button type="button" className="vr-exit-btn" onClick={closeVR}>
+              <X size={15} aria-hidden="true" />
+              <span>Exit VR Preview</span>
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Bottom Precision Time & Season Deck */}
       <TimeDeck

@@ -162,6 +162,12 @@ const DESERT_REGIONS: Array<[number, number, number, number, number]> = [
 ];
 
 let cachedLandRings: Array<Array<[number, number]>> | null = null;
+let cachedCanvases: {
+  dayCanvas: HTMLCanvasElement;
+  nightCanvas: HTMLCanvasElement;
+  specCanvas: HTMLCanvasElement;
+  cloudCanvas: HTMLCanvasElement;
+} | null = null;
 
 export function getLandRings(): Array<Array<[number, number]>> {
   if (!cachedLandRings) {
@@ -172,6 +178,43 @@ export function getLandRings(): Array<Array<[number, number]>> {
 
 export function createEarthTextures(): EarthTextureBundle {
   const rings = getLandRings();
+
+  if (!cachedCanvases) {
+    cachedCanvases = synthesizeEarthCanvases(rings);
+  }
+  const { dayCanvas, nightCanvas, specCanvas, cloudCanvas } = cachedCanvases;
+
+  const makeTex = (canvas: HTMLCanvasElement, isColor: boolean): THREE.CanvasTexture => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.anisotropy = 8;
+    tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  const dayMap = makeTex(dayCanvas, true);
+  const nightMap = makeTex(nightCanvas, true);
+  const specularMap = makeTex(specCanvas, false);
+  const cloudsMap = makeTex(cloudCanvas, true);
+
+  return {
+    dayMap,
+    nightMap,
+    specularMap,
+    cloudsMap,
+    landPaths: rings,
+    dispose: () => {
+      dayMap.dispose();
+      nightMap.dispose();
+      specularMap.dispose();
+      cloudsMap.dispose();
+    },
+  };
+}
+
+function synthesizeEarthCanvases(rings: Array<Array<[number, number]>>) {
   const W = 2048;
   const H = 1024;
 
@@ -424,32 +467,5 @@ export function createEarthTextures(): EarthTextureBundle {
   }
   cloudCtx.putImageData(cloudImg, 0, 0);
 
-  const makeTex = (canvas: HTMLCanvasElement, isColor: boolean): THREE.CanvasTexture => {
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.anisotropy = 8;
-    tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  };
-
-  const dayMap = makeTex(dayCanvas, true);
-  const nightMap = makeTex(nightCanvas, true);
-  const specularMap = makeTex(specCanvas, false);
-  const cloudsMap = makeTex(cloudCanvas, true);
-
-  return {
-    dayMap,
-    nightMap,
-    specularMap,
-    cloudsMap,
-    landPaths: rings,
-    dispose: () => {
-      dayMap.dispose();
-      nightMap.dispose();
-      specularMap.dispose();
-      cloudsMap.dispose();
-    },
-  };
+  return { dayCanvas, nightCanvas, specCanvas, cloudCanvas };
 }

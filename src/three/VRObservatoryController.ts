@@ -1,0 +1,1347 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { XRControllerModelFactory } from 'three/examples/jsm/webxr/XRControllerModelFactory.js';
+import {
+  APHELION_DOY,
+  DAYS_IN_YEAR,
+  DECEMBER_SOLSTICE_DOY,
+  DEG2RAD,
+  JUNE_SOLSTICE_DOY,
+  MARCH_EQUINOX_DOY,
+  PERIHELION_DOY,
+  SEPTEMBER_EQUINOX_DOY,
+  altAzToSkyVec3,
+  computeClockTwilightSegments,
+  computeDailySunPath,
+  computeDaySummary,
+  computeLocalSolarState,
+  computeOrbitalState,
+  latLonToSphereVec3,
+  normalizeHours,
+  resolveTimeZoneInfo,
+  sphereVec3ToLatLon,
+  type OrbitalState,
+} from '../astronomy/engine';
+import { PRESET_LOCATIONS, describeCoordinates } from '../astronomy/locations';
+import {
+  createAtmosphereShaderMaterial,
+  createCloudsShaderMaterial,
+  createEarthShaderMaterial,
+  createSunCoronaTexture,
+  createSunShaderMaterial,
+} from './earthShader';
+import { createEarthTextures, type EarthTextureBundle } from './earthTextures';
+import { VRSpatialConsole, type VREnvironmentMode } from './VRSpatialConsole';
+
+export interface VRSimState {
+  dayOfYear: number;
+  utcHours: number;
+  obliquityDeg: number;
+  latitude: number;
+  longitude: number;
+  locationName: string;
+  locationRegion: string;
+  timeZone?: string;
+  playing: boolean;
+  motionMode: 'day' | 'year' | 'both';
+}
+
+export interface VRObservatoryCallbacks {
+  onStateChange: (state: VRSimState) => void;
+  onExit: () => void;
+}
+
+const ORRERY_ORBIT_R = 1.52; // 3.04m room-scale orbit diameter cleanly beyond console
+const SKY_DOME_R = 45.0;
+const SKY_GROUND_R = 45.2; // Seamless full horizon meeting the 45m sky dome with zero gap
+const SKY_RING_MAX_R = 11.5;
+const SKY_GNOMON_H = 2.15;
+const SKY_GNOMON_POS = new THREE.Vector3(1.15, 0, -3.4);
+
+function makeMiniLabel(text: string, color: string, widthM: number): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 64);
+
+  ctx.fillStyle = 'rgba(7, 12, 24, 0.84)';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, 244, 52, 14);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '700 24px "Space Grotesk", Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 33);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+  sp.scale.set(widthM, widthM * 0.25, 1);
+  return sp;
+}
+
+function makeCompassBadge(letter: string, color: string): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = 'rgba(7, 12, 24, 0.84)';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(64, 64, 48, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = color;
+  ctx.font = '700 50px "Space Grotesk", Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(letter, 64, 66);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+  sp.scale.set(1.15, 1.15, 1);
+  return sp;
+}
+
+function createVRSkyShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(0, 0.5, 0.86) },
+      uSunAlt: { value: 30.0 },
+      uStarRot: { value: new THREE.Matrix3() },
+    },
+    side: THREE.BackSide,
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vLocalDir;
+      void main() {
+        vLocalDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      uniform float uSunAlt;
+      uniform mat3 uStarRot;
+      varying vec3 vLocalDir;
+
+      float hash31(vec3 p) {
+        p = fract(p * vec3(443.897, 441.423, 437.195));
+        p += dot(p, p.yzx + 19.19);
+        return fract((p.x + p.y) * p.z);
+      }
+
+      float starLayer(vec3 p, float scale, float density) {
+        vec3 sp = p * scale;
+        vec3 id = floor(sp);
+        vec3 f = fract(sp) - 0.5;
+        float rnd = hash31(id);
+        if (rnd < density) return 0.0;
+        vec3 offset = vec3(
+          hash31(id + 11.3) - 0.5,
+          hash31(id + 27.9) - 0.5,
+          hash31(id + 43.1) - 0.5
+        ) * 0.6;
+        float d = length(f - offset);
+        float size = mix(0.05, 0.115, fract(rnd * 97.3));
+        return smoothstep(size, 0.0, d) * mix(0.45, 1.0, fract(rnd * 53.7));
+      }
+
+      void main() {
+        vec3 dir = normalize(vLocalDir);
+        vec3 sunDir = normalize(uSunDir);
+
+        if (dir.y < -0.02) {
+          gl_FragColor = vec4(0.02, 0.035, 0.07, 1.0);
+          return;
+        }
+
+        float elev = clamp(dir.y, 0.0, 1.0);
+        float sunCos = max(dot(dir, sunDir), 0.0);
+
+        float dayT = smoothstep(-4.0, 14.0, uSunAlt);
+        float twilightT = exp(-pow((uSunAlt + 1.5) / 8.5, 2.0));
+        float goldenT = exp(-pow((uSunAlt - 3.0) / 9.0, 2.0));
+        float nightT = smoothstep(-1.0, -14.0, uSunAlt);
+
+        vec3 zenithCol = mix(vec3(0.015, 0.03, 0.09), vec3(0.10, 0.36, 0.78), dayT);
+        zenithCol = mix(zenithCol, vec3(0.08, 0.14, 0.34), twilightT * 0.65);
+
+        vec3 horizonCol = mix(vec3(0.04, 0.07, 0.15), vec3(0.56, 0.78, 0.96), dayT);
+        horizonCol = mix(horizonCol, vec3(0.78, 0.34, 0.22), twilightT * 0.84);
+
+        float horizonCurve = pow(1.0 - elev, 2.3);
+        vec3 sky = mix(zenithCol, horizonCol, horizonCurve);
+
+        float sunVisible = smoothstep(-10.0, 3.0, uSunAlt);
+        vec3 mieCol = mix(vec3(1.0, 0.45, 0.16), vec3(1.0, 0.96, 0.86), smoothstep(-1.0, 18.0, uSunAlt));
+        sky += mieCol * pow(sunCos, 6.0) * (0.25 * dayT + 0.55 * goldenT + 0.30 * twilightT) * sunVisible;
+        sky += vec3(1.0, 0.96, 0.84) * pow(sunCos, 52.0) * 0.65 * smoothstep(-2.0, 6.0, uSunAlt);
+
+        float antiSun = max(dot(dir, -sunDir), 0.0);
+        sky += vec3(0.58, 0.26, 0.46) * pow(antiSun, 2.5) * horizonCurve * twilightT * 0.35;
+
+        if (nightT > 0.01) {
+          vec3 cDir = normalize(uStarRot * dir);
+          float s1 = starLayer(cDir, 30.0, 0.935);
+          float s2 = starLayer(cDir + 1.9, 54.0, 0.955) * 0.65;
+          sky += vec3(0.9, 0.95, 1.0) * (s1 + s2) * nightT * smoothstep(0.02, 0.2, elev) * 1.15;
+        }
+
+        gl_FragColor = vec4(sky, 1.0);
+      }
+    `,
+  });
+}
+
+function createVRLatRing(latDeg: number, rSphere: number, color: number, opacity: number, dashed = false): THREE.Line {
+  const latRad = latDeg * DEG2RAD;
+  const r = rSphere * Math.cos(latRad);
+  const y = rSphere * Math.sin(latRad);
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 96; i++) {
+    const a = (i / 96) * Math.PI * 2;
+    pts.push(new THREE.Vector3(r * Math.cos(a), y, -r * Math.sin(a)));
+  }
+  const geom = new THREE.BufferGeometry().setFromPoints(pts);
+  const mat = dashed
+    ? new THREE.LineDashedMaterial({ color, transparent: true, opacity, dashSize: 0.07, gapSize: 0.05 })
+    : new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+  const line = new THREE.Line(geom, mat);
+  if (dashed) line.computeLineDistances();
+  return line;
+}
+
+/**
+ * Full WebXR ('immersive-vr') + Desktop VR Preview Observatory.
+ * Lets users stand inside a room-scale Solar System Orrery, inspect a 1.35m floating Earth,
+ * or teleport into a 360° Local Sky Dome at any spot on Earth.
+ */
+export class VRObservatoryController {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private viewerRig: THREE.Group;
+  private desktopControls: OrbitControls | null = null;
+  private callbacks: VRObservatoryCallbacks;
+
+  private sim: VRSimState;
+  private vrMode: VREnvironmentMode = 'orrery';
+  private orreryUserScale = 1.0;
+
+  // Floating 3D spatial console inside viewerRig
+  private consoleUI: VRSpatialConsole;
+
+  // Space environment (Orbit Orrery & Giant Earth)
+  private spaceGroup: THREE.Group;
+  private orreryRoot: THREE.Group;
+  private orreryOrbitLinesGroup: THREE.Group;
+  private sunMesh: THREE.Mesh;
+  private coronaSprite: THREE.Sprite;
+  private earthCarrier: THREE.Group;
+  private earthBodyGroup: THREE.Group;
+  private earthTiltGroup: THREE.Group;
+  private earthSpinGroup: THREE.Group;
+  private earthMesh: THREE.Mesh;
+  private cloudsMesh: THREE.Mesh;
+  private latCirclesGroup: THREE.Group;
+  private sunRaysGroup: THREE.Group;
+  private observerPinGroup: THREE.Group;
+  private subsolarGroup: THREE.Group;
+
+  private textures: EarthTextureBundle;
+  private earthMat: THREE.ShaderMaterial;
+  private cloudsMat: THREE.ShaderMaterial;
+  private atmoMat: THREE.ShaderMaterial;
+  private sunMat: THREE.ShaderMaterial;
+  private lastObliquityBuilt = -999;
+
+  // 360° Local Sky Dome environment
+  private skyGroup: THREE.Group;
+  private skyMat: THREE.ShaderMaterial;
+  private skyGroundMat: THREE.MeshStandardMaterial;
+  private skySunLight: THREE.DirectionalLight;
+  private skyHemiLight: THREE.HemisphereLight;
+  private skySunOrb: THREE.Group;
+  private skyShadowMesh: THREE.Mesh;
+  private skyTodayArc: THREE.LineSegments;
+  private skySeasonalGroup: THREE.Group;
+  private lastSkyPathKey = '';
+  private starRotEuler = new THREE.Euler();
+  private starRotMat4 = new THREE.Matrix4();
+  private starRotMat3 = new THREE.Matrix3();
+
+  // WebXR controllers + laser pointers
+  private controllers: THREE.XRTargetRaySpace[] = [];
+  private laserLines: THREE.Line[] = [];
+  private activeControllerIndex = 0;
+  private hitDot: THREE.Mesh;
+  private raycaster = new THREE.Raycaster();
+  private tempMatrix = new THREE.Matrix4();
+  private snapTurnCooldown = 0;
+
+  // Desktop preview pointer state
+  private isDesktopPreview = false;
+  private desktopDraggingConsole = false;
+  private pointerDownXY = { x: 0, y: 0 };
+
+  private clock = new THREE.Clock();
+  private lastSyncToReactMs = 0;
+  private xrSession: XRSession | null = null;
+  private resizeObserver: ResizeObserver;
+  private disposed = false;
+
+  constructor(container: HTMLElement, initialState: VRSimState, callbacks: VRObservatoryCallbacks) {
+    this.container = container;
+    this.sim = { ...initialState };
+    this.callbacks = callbacks;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color('#040711');
+
+    const w = Math.max(container.clientWidth, 1);
+    const h = Math.max(container.clientHeight, 1);
+    this.camera = new THREE.PerspectiveCamera(62, w / h, 0.05, 220);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(w, h);
+    this.renderer.xr.enabled = true;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    container.appendChild(this.renderer.domElement);
+
+    // Viewer Rig holds XR camera, hand controllers, and the floating spatial cockpit console
+    this.viewerRig = new THREE.Group();
+    this.scene.add(this.viewerRig);
+    this.viewerRig.add(this.camera);
+
+    // Floating 3D Spatial Control Console anchored comfortably in front/below eye line
+    this.consoleUI = new VRSpatialConsole({
+      setVRMode: (mode) => this.setVRMode(mode),
+      togglePlay: () => {
+        this.sim.playing = !this.sim.playing;
+        this.emitState(true);
+      },
+      setMotionMode: (m) => {
+        this.sim.motionMode = m;
+        this.emitState(true);
+      },
+      setDayOfYear: (d) => {
+        this.sim.dayOfYear = Math.max(1, Math.min(DAYS_IN_YEAR, d));
+        this.emitState(true);
+      },
+      setLocalClockHour: (hClock) => {
+        const tz = resolveTimeZoneInfo(this.sim.dayOfYear, this.sim.longitude, this.sim.timeZone);
+        this.sim.utcHours = normalizeHours(hClock - tz.offsetHours);
+        this.emitState(true);
+      },
+      setObliquity: (deg) => {
+        this.sim.obliquityDeg = Math.max(0, Math.min(60, deg));
+        this.emitState(true);
+      },
+      jumpSunrise: () => {
+        const sum = computeDaySummary(this.sim.dayOfYear, this.sim.latitude, this.sim.longitude, this.sim.obliquityDeg);
+        if (sum.sunriseUtcHours !== null) {
+          this.sim.playing = false;
+          this.sim.utcHours = sum.sunriseUtcHours;
+          this.emitState(true);
+        }
+      },
+      jumpNoon: () => {
+        const sum = computeDaySummary(this.sim.dayOfYear, this.sim.latitude, this.sim.longitude, this.sim.obliquityDeg);
+        this.sim.playing = false;
+        this.sim.utcHours = sum.solarNoonUtcHours;
+        this.emitState(true);
+      },
+      jumpSunset: () => {
+        const sum = computeDaySummary(this.sim.dayOfYear, this.sim.latitude, this.sim.longitude, this.sim.obliquityDeg);
+        if (sum.sunsetUtcHours !== null) {
+          this.sim.playing = false;
+          this.sim.utcHours = sum.sunsetUtcHours;
+          this.emitState(true);
+        }
+      },
+      cycleCity: (delta) => this.cyclePresetCity(delta),
+      exitVR: () => this.exit(),
+    });
+    this.consoleUI.group.position.set(0, 0.86, -0.94);
+    this.consoleUI.group.scale.setScalar(0.76);
+    this.consoleUI.group.rotation.x = -34 * DEG2RAD;
+    this.viewerRig.add(this.consoleUI.group);
+
+    // Laser hit dot
+    this.hitDot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.012, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+    );
+    this.hitDot.visible = false;
+    this.scene.add(this.hitDot);
+
+    // Build WebXR controllers & laser pointers
+    this.setupXRControllers();
+
+    // Build Environment 1: Room-Scale Space Orrery + Giant Earth
+    this.textures = createEarthTextures();
+    this.earthMat = createEarthShaderMaterial(this.textures.dayMap, this.textures.nightMap, this.textures.specularMap);
+    this.cloudsMat = createCloudsShaderMaterial(this.textures.cloudsMap);
+    this.atmoMat = createAtmosphereShaderMaterial();
+    this.sunMat = createSunShaderMaterial();
+
+    this.spaceGroup = new THREE.Group();
+    this.scene.add(this.spaceGroup);
+
+    this.buildSpaceStarfield();
+    this.buildObservatoryFloor();
+
+    this.orreryRoot = new THREE.Group();
+    this.orreryRoot.position.set(0, 1.72, -3.35);
+    this.spaceGroup.add(this.orreryRoot);
+
+    this.orreryOrbitLinesGroup = new THREE.Group();
+    this.orreryRoot.add(this.orreryOrbitLinesGroup);
+
+    this.sunMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0, 40, 40), this.sunMat);
+    this.orreryRoot.add(this.sunMesh);
+
+    const coronaTex = createSunCoronaTexture();
+    this.coronaSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: coronaTex,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
+    this.orreryRoot.add(this.coronaSprite);
+
+    this.earthCarrier = new THREE.Group();
+    this.orreryRoot.add(this.earthCarrier);
+
+    this.earthBodyGroup = new THREE.Group();
+    this.earthCarrier.add(this.earthBodyGroup);
+
+    this.earthTiltGroup = new THREE.Group();
+    this.earthBodyGroup.add(this.earthTiltGroup);
+
+    this.buildVRAxis(this.earthTiltGroup);
+
+    this.latCirclesGroup = new THREE.Group();
+    this.earthTiltGroup.add(this.latCirclesGroup);
+
+    this.earthSpinGroup = new THREE.Group();
+    this.earthTiltGroup.add(this.earthSpinGroup);
+
+    this.earthMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0, 64, 64), this.earthMat);
+    this.earthSpinGroup.add(this.earthMesh);
+
+    this.cloudsMesh = new THREE.Mesh(new THREE.SphereGeometry(1.013, 48, 48), this.cloudsMat);
+    this.earthSpinGroup.add(this.cloudsMesh);
+
+    const atmoMesh = new THREE.Mesh(new THREE.SphereGeometry(1.065, 48, 48), this.atmoMat);
+    this.earthTiltGroup.add(atmoMesh);
+
+    this.observerPinGroup = this.buildVRObserverPin();
+    this.earthSpinGroup.add(this.observerPinGroup);
+
+    this.subsolarGroup = this.buildVRSubsolarPin();
+    this.earthSpinGroup.add(this.subsolarGroup);
+
+    this.sunRaysGroup = this.buildVRSunRays();
+    this.earthBodyGroup.add(this.sunRaysGroup);
+
+    this.buildOrreryTrack();
+
+    // Build Environment 2: Stand-Inside 360° Local Sky Dome & Sundial Terrace
+    this.skyGroup = new THREE.Group();
+    this.skyGroup.visible = false;
+    this.scene.add(this.skyGroup);
+
+    this.skyMat = createVRSkyShaderMaterial();
+    const skySphere = new THREE.Mesh(new THREE.SphereGeometry(SKY_DOME_R, 64, 48), this.skyMat);
+    this.skyGroup.add(skySphere);
+
+    this.skyHemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x1e293b, 0.8);
+    this.skyGroup.add(this.skyHemiLight);
+
+    this.skySunLight = new THREE.DirectionalLight(0xfff5d6, 2.0);
+    this.skyGroup.add(this.skySunLight);
+
+    this.skyGroundMat = new THREE.MeshStandardMaterial({
+      color: 0x253e38,
+      roughness: 0.9,
+      metalness: 0.08,
+    });
+    this.buildSkyTerrace();
+
+    // Sundial shadow mesh centered at gnomon base (0, 0.03, -2.6)
+    const shShape = new THREE.Shape();
+    shShape.moveTo(-0.14, 0);
+    shShape.lineTo(0.14, 0);
+    shShape.lineTo(0.05, 1.0);
+    shShape.lineTo(-0.05, 1.0);
+    shShape.closePath();
+    const shGeom = new THREE.ShapeGeometry(shShape);
+    shGeom.rotateX(Math.PI / 2);
+    this.skyShadowMesh = new THREE.Mesh(
+      shGeom,
+      new THREE.MeshBasicMaterial({ color: 0x020617, transparent: true, opacity: 0.58, side: THREE.DoubleSide }),
+    );
+    this.skyShadowMesh.position.set(SKY_GNOMON_POS.x, 0.025, SKY_GNOMON_POS.z);
+    this.skyGroup.add(this.skyShadowMesh);
+
+    // 3D Sun orb + corona in the 360° sky dome
+    this.skySunOrb = new THREE.Group();
+    this.skySunOrb.add(new THREE.Mesh(new THREE.SphereGeometry(1.15, 24, 24), new THREE.MeshBasicMaterial({ color: 0xfff7cc })));
+    const skyHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: coronaTex,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
+    skyHalo.scale.set(9.5, 9.5, 1);
+    this.skySunOrb.add(skyHalo);
+    this.skyGroup.add(this.skySunOrb);
+
+    this.skyTodayArc = new THREE.LineSegments(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.92 }),
+    );
+    this.skyGroup.add(this.skyTodayArc);
+
+    this.skySeasonalGroup = new THREE.Group();
+    this.skyGroup.add(this.skySeasonalGroup);
+
+    this.applyVRModeLayout();
+
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(container);
+  }
+
+  public async startXRSession(): Promise<void> {
+    if (!navigator.xr) {
+      throw new Error('WebXR is not supported in this browser.');
+    }
+
+    const sessionInit: XRSessionInit = {
+      optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
+    };
+
+    const session = await navigator.xr.requestSession('immersive-vr', sessionInit);
+    this.xrSession = session;
+    this.isDesktopPreview = false;
+
+    session.addEventListener('end', () => {
+      this.xrSession = null;
+      this.callbacks.onExit();
+    });
+
+    this.renderer.xr.setReferenceSpaceType('local-floor');
+    await this.renderer.xr.setSession(session);
+    this.renderer.setAnimationLoop(this.renderFrame);
+  }
+
+  public startDesktopPreview(): void {
+    this.isDesktopPreview = true;
+    this.camera.position.set(0, 1.62, 0.12);
+    this.desktopControls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.desktopControls.enableDamping = true;
+    this.desktopControls.dampingFactor = 0.08;
+    this.desktopControls.target.set(0, 1.24, -1.7);
+    this.desktopControls.minDistance = 0.25;
+    this.desktopControls.maxDistance = 12;
+    this.desktopControls.update();
+
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointermove', this.onDesktopPointerMove);
+    dom.addEventListener('pointerdown', this.onDesktopPointerDown);
+    dom.addEventListener('pointerup', this.onDesktopPointerUp);
+
+    this.renderer.setAnimationLoop(this.renderFrame);
+  }
+
+  private setupXRControllers() {
+    const modelFactory = new XRControllerModelFactory();
+
+    for (let i = 0; i < 2; i++) {
+      const controller = this.renderer.xr.getController(i);
+      const lineGeom = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(0, 0, -5),
+      ]);
+      const lineMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 });
+      const laser = new THREE.Line(lineGeom, lineMat);
+      controller.add(laser);
+
+      controller.addEventListener('selectstart', () => {
+        this.activeControllerIndex = i;
+        this.handleControllerSelectStart(controller);
+      });
+      controller.addEventListener('selectend', () => {
+        this.consoleUI.handleSelectEnd();
+      });
+
+      this.viewerRig.add(controller);
+      this.controllers.push(controller);
+      this.laserLines.push(laser);
+
+      const grip = this.renderer.xr.getControllerGrip(i);
+      grip.add(modelFactory.createControllerModel(grip));
+      this.viewerRig.add(grip);
+    }
+  }
+
+  private buildSpaceStarfield() {
+    const count = 2000;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const u = Math.random();
+      const v = Math.random();
+      const theta = u * 2 * Math.PI;
+      const phi = Math.acos(2 * v - 1);
+      const r = 65 + Math.random() * 25;
+      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      positions[i * 3 + 1] = r * Math.cos(phi);
+      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starCanvas = document.createElement('canvas');
+    starCanvas.width = 32;
+    starCanvas.height = 32;
+    const ctx = starCanvas.getContext('2d')!;
+    const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 32, 32);
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 0.45,
+      map: new THREE.CanvasTexture(starCanvas),
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    this.spaceGroup.add(new THREE.Points(geom, mat));
+  }
+
+  private buildObservatoryFloor() {
+    // Subtle translucent holographic observatory deck floor at y = 0 for grounded VR comfort
+    for (const r of [1.4, 2.8, 4.4]) {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 96; i++) {
+        const a = (i / 96) * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(a) * r, 0.005, Math.sin(a) * r));
+      }
+      this.spaceGroup.add(
+        new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(pts),
+          new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: r === 4.4 ? 0.25 : 0.14 }),
+        ),
+      );
+    }
+  }
+
+  private buildVRAxis(parent: THREE.Group) {
+    const len = 1.65;
+    parent.add(
+      new THREE.Mesh(
+        new THREE.CylinderGeometry(0.018, 0.018, len * 2, 16),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.92 }),
+      ),
+    );
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.2, 16), new THREE.MeshBasicMaterial({ color: 0x7dd3fc }));
+    cone.position.y = len + 0.08;
+    parent.add(cone);
+  }
+
+  private buildVRObserverPin(): THREE.Group {
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 16), new THREE.MeshBasicMaterial({ color: 0x10b981 })));
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.08, 0.15, 28),
+      new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.01;
+    g.add(ring);
+    const spike = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.01, 0.01, 0.34, 10),
+      new THREE.MeshBasicMaterial({ color: 0x6ee7b7 }),
+    );
+    spike.position.y = 0.17;
+    g.add(spike);
+    return g;
+  }
+
+  private buildVRSubsolarPin(): THREE.Group {
+    const g = new THREE.Group();
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.008, 0.018, 0.42, 10),
+      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.85 }),
+    );
+    beam.position.y = 0.21;
+    g.add(beam);
+    return g;
+  }
+
+  private buildVRSunRays(): THREE.Group {
+    const g = new THREE.Group();
+    for (const oy of [-0.72, -0.36, 0, 0.36, 0.72]) {
+      const mat = new THREE.LineBasicMaterial({
+        color: oy === 0 ? 0xfde047 : 0xf59e0b,
+        transparent: true,
+        opacity: oy === 0 ? 0.78 : 0.48,
+      });
+      g.add(
+        new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(2.5, oy, 0), new THREE.Vector3(1.14, oy, 0)]),
+          mat,
+        ),
+      );
+      const tip = new THREE.Mesh(
+        new THREE.ConeGeometry(0.04, 0.13, 12),
+        new THREE.MeshBasicMaterial({ color: oy === 0 ? 0xfde047 : 0xf59e0b }),
+      );
+      tip.rotation.z = Math.PI / 2;
+      tip.position.set(1.14, oy, 0);
+      g.add(tip);
+    }
+    return g;
+  }
+
+  private buildOrreryTrack() {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 180; i++) {
+      const doy = 1 + (i / 180) * DAYS_IN_YEAR;
+      const orb = computeOrbitalState(doy, 12);
+      pts.push(new THREE.Vector3(orb.earthPositionAU.x * ORRERY_ORBIT_R, 0, orb.earthPositionAU.z * ORRERY_ORBIT_R));
+    }
+    this.orreryOrbitLinesGroup.add(
+      new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65 }),
+      ),
+    );
+
+    // Perihelion - Aphelion apsidal line
+    const pOrb = computeOrbitalState(PERIHELION_DOY, 17);
+    const aOrb = computeOrbitalState(APHELION_DOY, 20);
+    const apLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(pOrb.earthPositionAU.x * ORRERY_ORBIT_R, 0, pOrb.earthPositionAU.z * ORRERY_ORBIT_R),
+        new THREE.Vector3(aOrb.earthPositionAU.x * ORRERY_ORBIT_R, 0, aOrb.earthPositionAU.z * ORRERY_ORBIT_R),
+      ]),
+      new THREE.LineDashedMaterial({ color: 0xf472b6, transparent: true, opacity: 0.35, dashSize: 0.08, gapSize: 0.06 }),
+    );
+    apLine.computeLineDistances();
+    this.orreryOrbitLinesGroup.add(apLine);
+
+    const marks = [
+      { doy: MARCH_EQUINOX_DOY, text: 'Mar Equinox', col: '#34d399', hex: 0x34d399 },
+      { doy: JUNE_SOLSTICE_DOY, text: 'Jun Solstice', col: '#fbbf24', hex: 0xfbbf24 },
+      { doy: SEPTEMBER_EQUINOX_DOY, text: 'Sep Equinox', col: '#f97316', hex: 0xf97316 },
+      { doy: DECEMBER_SOLSTICE_DOY, text: 'Dec Solstice', col: '#60a5fa', hex: 0x60a5fa },
+    ];
+    for (const m of marks) {
+      const o = computeOrbitalState(m.doy, 12);
+      const pos = new THREE.Vector3(o.earthPositionAU.x * ORRERY_ORBIT_R, 0, o.earthPositionAU.z * ORRERY_ORBIT_R);
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 12), new THREE.MeshBasicMaterial({ color: m.hex }));
+      dot.position.copy(pos);
+      this.orreryOrbitLinesGroup.add(dot);
+
+      const sp = makeMiniLabel(m.text, m.col, 0.36);
+      sp.position.copy(pos).multiplyScalar(1.18);
+      sp.position.y = 0.24;
+      this.orreryOrbitLinesGroup.add(sp);
+    }
+  }
+
+  private buildSkyTerrace() {
+    // Full-horizon ground floor (45m radius) meeting the 360° sky dome seamlessly with zero gap
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(SKY_GROUND_R, 72), this.skyGroundMat);
+    floor.rotation.x = -Math.PI / 2;
+    this.skyGroup.add(floor);
+
+    for (const r of [3.0, 6.0, 9.0, SKY_RING_MAX_R]) {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 96; i++) {
+        const a = (i / 96) * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(a) * r, 0.015, Math.sin(a) * r));
+      }
+      this.skyGroup.add(
+        new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(pts),
+          new THREE.LineBasicMaterial({
+            color: r === SKY_RING_MAX_R ? 0x38bdf8 : 0x94a3b8,
+            transparent: true,
+            opacity: r === SKY_RING_MAX_R ? 0.58 : 0.26,
+          }),
+        ),
+      );
+    }
+
+    // 2.15m sundial gnomon obelisk slightly right of center so horizon view & compass pillars stay unobstructed
+    const gnomonBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.42, 0.14, 24),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.65 }),
+    );
+    gnomonBase.position.set(SKY_GNOMON_POS.x, 0.07, SKY_GNOMON_POS.z);
+    this.skyGroup.add(gnomonBase);
+
+    const gnomonRod = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.1, SKY_GNOMON_H, 16),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.28, metalness: 0.78 }),
+    );
+    gnomonRod.position.set(SKY_GNOMON_POS.x, SKY_GNOMON_H / 2, SKY_GNOMON_POS.z);
+    this.skyGroup.add(gnomonRod);
+
+    const gnomonTip = new THREE.Mesh(
+      new THREE.SphereGeometry(0.09, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0x34d399 }),
+    );
+    gnomonTip.position.set(SKY_GNOMON_POS.x, SKY_GNOMON_H + 0.04, SKY_GNOMON_POS.z);
+    this.skyGroup.add(gnomonTip);
+
+    // Compass rose floating beacons around the 11.2m observatory terrace ring
+    const rim = 11.2;
+    const dirs: Array<[string, number, number, string]> = [
+      ['N', 0, -rim, '#38bdf8'],
+      ['S', 0, rim, '#fbbf24'],
+      ['E', rim, 0, '#34d399'],
+      ['W', -rim, 0, '#f472b6'],
+    ];
+    for (const [l, x, z, col] of dirs) {
+      const sp = makeCompassBadge(l, col);
+      sp.position.set(x, 1.55, z);
+      this.skyGroup.add(sp);
+    }
+  }
+
+  private rebuildVRLatCircles(obliquityDeg: number) {
+    while (this.latCirclesGroup.children.length > 0) {
+      const c = this.latCirclesGroup.children[0];
+      this.latCirclesGroup.remove(c);
+    }
+    this.latCirclesGroup.add(createVRLatRing(0, 1.007, 0x38bdf8, 0.85, false));
+    const eps = Math.abs(obliquityDeg);
+    if (eps > 1.5 && eps < 88.5) {
+      this.latCirclesGroup.add(createVRLatRing(eps, 1.007, 0xfbbf24, 0.72, true));
+      this.latCirclesGroup.add(createVRLatRing(-eps, 1.007, 0xfbbf24, 0.72, true));
+      this.latCirclesGroup.add(createVRLatRing(90 - eps, 1.007, 0x67e8f9, 0.72, true));
+      this.latCirclesGroup.add(createVRLatRing(-(90 - eps), 1.007, 0x67e8f9, 0.72, true));
+    }
+    this.lastObliquityBuilt = obliquityDeg;
+  }
+
+  public setVRMode(mode: VREnvironmentMode) {
+    this.vrMode = mode;
+    this.viewerRig.position.set(0, 0, 0);
+    // In 360° Sky Dome, face South in Northern Hemisphere or North in Southern Hemisphere so Sun arcs right ahead!
+    if (mode === 'sky-dome') {
+      this.viewerRig.rotation.y = this.sim.latitude >= 0 ? Math.PI : 0;
+    } else if (mode === 'giant-earth') {
+      // Face across the terminator (70° angled to the Sun-Earth line) so BOTH sunlit continents & glowing city lights shine!
+      const orb = computeOrbitalState(this.sim.dayOfYear, this.sim.utcHours, this.sim.obliquityDeg);
+      const sunAngle = Math.atan2(orb.sunDirectionWorld.x, orb.sunDirectionWorld.z);
+      this.viewerRig.rotation.y = 0;
+      // Rotate viewer around Giant Earth center (0, 1.82, -2.25) cleanly via orrery positioning in applyVRModeLayout
+      void sunAngle;
+    } else {
+      this.viewerRig.rotation.y = 0;
+    }
+    this.applyVRModeLayout();
+
+    if (this.desktopControls) {
+      if (mode === 'sky-dome') {
+        this.camera.position.set(0, 1.65, 0.2);
+        this.desktopControls.target.set(0, 1.55, -3.5);
+      } else if (mode === 'giant-earth') {
+        this.camera.position.set(0, 1.58, 0.18);
+        this.desktopControls.target.set(0, 1.48, -2.15);
+      } else {
+        this.camera.position.set(0, 2.05, 0.45);
+        this.desktopControls.target.set(0, 1.42, -2.6);
+      }
+      this.desktopControls.update();
+    }
+  }
+
+  private applyVRModeLayout() {
+    const isSky = this.vrMode === 'sky-dome';
+    this.spaceGroup.visible = !isSky;
+    this.skyGroup.visible = isSky;
+
+    if (this.vrMode === 'orrery') {
+      this.orreryOrbitLinesGroup.visible = true;
+      // Positioned cleanly beyond & slightly above the waist-level console so Earth never collides with console buttons!
+      this.orreryRoot.position.set(0, 1.72, -3.35);
+      this.orreryRoot.scale.setScalar(this.orreryUserScale);
+      this.sunMesh.scale.setScalar(0.24);
+      this.coronaSprite.scale.set(1.4, 1.4, 1);
+      this.sunMesh.position.set(0, 0, 0);
+      this.coronaSprite.position.set(0, 0, 0);
+      this.earthBodyGroup.scale.setScalar(0.18);
+    } else if (this.vrMode === 'giant-earth') {
+      // Massive 1.24m holographic Earth floating cleanly ABOVE the 3D cockpit console!
+      this.orreryOrbitLinesGroup.visible = false;
+      this.orreryRoot.position.set(0, 1.92, -2.28);
+      this.orreryRoot.scale.setScalar(this.orreryUserScale);
+      this.earthBodyGroup.scale.setScalar(0.62);
+      this.sunMesh.scale.setScalar(0.95);
+      this.coronaSprite.scale.set(5.2, 5.2, 1);
+    }
+  }
+
+  private cyclePresetCity(delta: number) {
+    const idx = PRESET_LOCATIONS.findIndex(
+      (p) => Math.abs(p.latitude - this.sim.latitude) < 0.25 && Math.abs(p.longitude - this.sim.longitude) < 0.25,
+    );
+    const nextIdx =
+      idx === -1
+        ? 0
+        : (idx + delta + PRESET_LOCATIONS.length) % PRESET_LOCATIONS.length;
+    const loc = PRESET_LOCATIONS[nextIdx];
+    this.sim.latitude = loc.latitude;
+    this.sim.longitude = loc.longitude;
+    this.sim.locationName = loc.name;
+    this.sim.locationRegion = loc.region;
+    this.sim.timeZone = loc.timeZone;
+    this.emitState(true);
+  }
+
+  private pickLocationFromEarthHit(worldHit: THREE.Vector3) {
+    const localPt = this.earthSpinGroup.worldToLocal(worldHit.clone());
+    const { latitudeDeg, longitudeDeg } = sphereVec3ToLatLon(localPt);
+    const desc = describeCoordinates(latitudeDeg, longitudeDeg);
+    this.sim.latitude = Math.max(-89.8, Math.min(89.8, latitudeDeg));
+    this.sim.longitude = longitudeDeg;
+    this.sim.locationName = desc.name;
+    this.sim.locationRegion = desc.region;
+    this.sim.timeZone = desc.timeZone;
+    this.emitState(true);
+  }
+
+  private setRayFromController(controller: THREE.XRTargetRaySpace) {
+    this.tempMatrix.identity().extractRotation(controller.matrixWorld);
+    this.raycaster.ray.origin.setFromMatrixPosition(controller.matrixWorld);
+    this.raycaster.ray.direction.set(0, 0, -1).applyMatrix4(this.tempMatrix);
+  }
+
+  private handleControllerSelectStart(controller: THREE.XRTargetRaySpace) {
+    this.setRayFromController(controller);
+
+    // 1) Check spatial VR console first
+    const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
+    if (uiHits.length > 0 && uiHits[0].uv) {
+      this.consoleUI.handleSelectStart(uiHits[0].uv);
+      return;
+    }
+
+    // 2) Check 3D Earth globe for direct laser location picking!
+    if (this.vrMode !== 'sky-dome') {
+      const earthHits = this.raycaster.intersectObject(this.earthMesh, false);
+      if (earthHits.length > 0) {
+        this.pickLocationFromEarthHit(earthHits[0].point);
+      }
+    }
+  }
+
+  private updateXRInput(dt: number) {
+    const session = this.renderer.xr.getSession();
+    if (!session) return;
+
+    // 1) Laser hover feedback on spatial console & Earth
+    const activeCtrl = this.controllers[this.activeControllerIndex];
+    if (activeCtrl) {
+      this.setRayFromController(activeCtrl);
+      const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
+      if (uiHits.length > 0 && uiHits[0].uv) {
+        this.consoleUI.handleHover(uiHits[0].uv);
+        this.hitDot.position.copy(uiHits[0].point);
+        this.hitDot.visible = true;
+      } else {
+        this.consoleUI.handleHover(null);
+        if (this.vrMode !== 'sky-dome') {
+          const eHits = this.raycaster.intersectObject(this.earthMesh, false);
+          if (eHits.length > 0) {
+            this.hitDot.position.copy(eHits[0].point);
+            this.hitDot.visible = true;
+          } else {
+            this.hitDot.visible = false;
+          }
+        } else {
+          this.hitDot.visible = false;
+        }
+      }
+    }
+
+    // 2) Thumbstick locomotion & snap-turn
+    this.snapTurnCooldown = Math.max(0, this.snapTurnCooldown - dt);
+    for (const source of session.inputSources) {
+      const gp = source.gamepad;
+      if (!gp || gp.axes.length < 4) continue;
+      const axX = gp.axes[2] ?? 0;
+      const axY = gp.axes[3] ?? 0;
+
+      if (source.handedness === 'left') {
+        if (Math.hypot(axX, axY) > 0.16) {
+          const forward = new THREE.Vector3();
+          this.camera.getWorldDirection(forward);
+          forward.y = 0;
+          forward.normalize();
+          const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+          const moveSpeed = 1.75 * dt;
+          this.viewerRig.position.addScaledVector(forward, -axY * moveSpeed);
+          this.viewerRig.position.addScaledVector(right, axX * moveSpeed);
+        }
+      } else if (source.handedness === 'right') {
+        // Comfortable 30° snap-turn on right stick horizontal
+        if (Math.abs(axX) > 0.65 && this.snapTurnCooldown <= 0) {
+          this.viewerRig.rotation.y -= Math.sign(axX) * 30 * DEG2RAD;
+          this.snapTurnCooldown = 0.34;
+        }
+        // Smooth room-scale size zoom on right stick vertical (in Space modes)
+        if (Math.abs(axY) > 0.18 && this.vrMode !== 'sky-dome') {
+          this.orreryUserScale = Math.max(0.55, Math.min(2.0, this.orreryUserScale - axY * dt * 0.85));
+          this.orreryRoot.scale.setScalar(this.orreryUserScale);
+        }
+      }
+    }
+  }
+
+  // Desktop VR Preview pointer interaction on the exact same 3D Console & Earth globe
+  private setRayFromMouse(e: PointerEvent) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(new THREE.Vector2(x, y), this.camera);
+  }
+
+  private onDesktopPointerMove = (e: PointerEvent) => {
+    this.setRayFromMouse(e);
+    const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
+    if (uiHits.length > 0 && uiHits[0].uv) {
+      const overCtrl = this.consoleUI.handleHover(uiHits[0].uv);
+      this.renderer.domElement.style.cursor = overCtrl ? 'pointer' : 'default';
+      return;
+    }
+    this.consoleUI.handleHover(null);
+    if (this.vrMode !== 'sky-dome') {
+      const eHits = this.raycaster.intersectObject(this.earthMesh, false);
+      this.renderer.domElement.style.cursor = eHits.length > 0 ? 'crosshair' : 'grab';
+    } else {
+      this.renderer.domElement.style.cursor = 'grab';
+    }
+  };
+
+  private onDesktopPointerDown = (e: PointerEvent) => {
+    this.pointerDownXY = { x: e.clientX, y: e.clientY };
+    this.setRayFromMouse(e);
+    const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
+    if (uiHits.length > 0 && uiHits[0].uv) {
+      if (this.consoleUI.handleSelectStart(uiHits[0].uv)) {
+        this.desktopDraggingConsole = true;
+        if (this.desktopControls) this.desktopControls.enabled = false;
+      }
+    }
+  };
+
+  private onDesktopPointerUp = (e: PointerEvent) => {
+    if (this.desktopDraggingConsole) {
+      this.consoleUI.handleSelectEnd();
+      this.desktopDraggingConsole = false;
+      if (this.desktopControls) this.desktopControls.enabled = true;
+      return;
+    }
+    const dist = Math.hypot(e.clientX - this.pointerDownXY.x, e.clientY - this.pointerDownXY.y);
+    if (dist > 6) return;
+
+    if (this.vrMode !== 'sky-dome') {
+      this.setRayFromMouse(e);
+      const eHits = this.raycaster.intersectObject(this.earthMesh, false);
+      if (eHits.length > 0) {
+        this.pickLocationFromEarthHit(eHits[0].point);
+      }
+    }
+  };
+
+  private updateAstronomicalVisuals(orbital: OrbitalState) {
+    if (Math.abs(orbital.obliquityDeg - this.lastObliquityBuilt) > 0.05) {
+      this.rebuildVRLatCircles(orbital.obliquityDeg);
+    }
+
+    const sunDir = new THREE.Vector3(
+      orbital.sunDirectionWorld.x,
+      orbital.sunDirectionWorld.y,
+      orbital.sunDirectionWorld.z,
+    ).normalize();
+
+    // Update Earth position & orientation
+    if (this.vrMode === 'orrery') {
+      this.orreryRoot.rotation.y = 0;
+      this.earthCarrier.position.set(
+        orbital.earthPositionAU.x * ORRERY_ORBIT_R,
+        0,
+        orbital.earthPositionAU.z * ORRERY_ORBIT_R,
+      );
+      this.sunMesh.position.set(0, 0, 0);
+      this.coronaSprite.position.set(0, 0, 0);
+    } else if (this.vrMode === 'giant-earth') {
+      // Angle the Giant Earth presentation cleanly so sunlight arrives from the right-front (+X/+Z),
+      // showcasing BOTH sunlit continents AND glowing night city lights across the twilight terminator!
+      const sunAngle = Math.atan2(-sunDir.z, sunDir.x);
+      this.orreryRoot.rotation.y = -sunAngle + 0.35;
+      this.earthCarrier.position.set(0, 0, 0);
+      this.sunMesh.position.copy(sunDir).multiplyScalar(19);
+      this.coronaSprite.position.copy(this.sunMesh.position);
+    }
+
+    this.earthTiltGroup.rotation.x = -orbital.obliquityDeg * DEG2RAD;
+    this.earthSpinGroup.rotation.y = orbital.earthSpinRotationRad;
+
+    // Transform parallel Sun direction through orreryRoot world rotation so Giant Earth shader matches its sunbeams!
+    const worldSunDir = sunDir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), this.orreryRoot.rotation.y);
+    this.earthMat.uniforms.uSunDir.value.copy(worldSunDir);
+    this.cloudsMat.uniforms.uSunDir.value.copy(worldSunDir);
+    this.atmoMat.uniforms.uSunDir.value.copy(worldSunDir);
+    this.sunRaysGroup.rotation.y = Math.atan2(-sunDir.z, sunDir.x);
+
+    const pinV = latLonToSphereVec3(this.sim.latitude, this.sim.longitude, 1.008);
+    const pinPos = new THREE.Vector3(pinV.x, pinV.y, pinV.z);
+    this.observerPinGroup.position.copy(pinPos);
+    this.observerPinGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), pinPos.clone().normalize());
+
+    const subV = latLonToSphereVec3(orbital.subsolarLatDeg, orbital.subsolarLonDeg, 1.008);
+    const subPos = new THREE.Vector3(subV.x, subV.y, subV.z);
+    this.subsolarGroup.position.copy(subPos);
+    this.subsolarGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), subPos.clone().normalize());
+
+    // Update 360° Sky Dome environment when active
+    if (this.vrMode === 'sky-dome') {
+      const local = computeLocalSolarState(orbital, this.sim.latitude, this.sim.longitude);
+      const sunUnit = altAzToSkyVec3(local.altitudeDeg, local.azimuthDeg, 1);
+      const sVec = new THREE.Vector3(sunUnit.x, sunUnit.y, sunUnit.z);
+      const sPos = sVec.clone().multiplyScalar(SKY_DOME_R * 0.94);
+
+      this.skySunOrb.position.copy(sPos);
+      this.skySunOrb.visible = local.altitudeDeg > -1.0;
+
+      this.skyMat.uniforms.uSunDir.value.copy(sVec);
+      this.skyMat.uniforms.uSunAlt.value = local.altitudeDeg;
+
+      this.starRotEuler.set(
+        (90 - this.sim.latitude) * DEG2RAD,
+        -(orbital.earthSpinRotationRad + this.sim.longitude * DEG2RAD),
+        0,
+        'YXZ',
+      );
+      this.starRotMat4.makeRotationFromEuler(this.starRotEuler);
+      this.starRotMat3.setFromMatrix4(this.starRotMat4);
+      this.skyMat.uniforms.uStarRot.value.copy(this.starRotMat3);
+
+      const dayMix = Math.max(0, Math.min(1, (local.altitudeDeg + 4) / 18));
+      this.skyGroundMat.color.setRGB(0.08 + dayMix * 0.16, 0.12 + dayMix * 0.24, 0.16 + dayMix * 0.14);
+      this.skySunLight.position.copy(sPos);
+      this.skySunLight.intensity = local.altitudeDeg > -0.8 ? 0.5 + dayMix * 2.1 : 0.08;
+      this.skyHemiLight.intensity = 0.28 + dayMix * 0.65;
+
+      // Cast shadow from 2.15m gnomon
+      if (local.shadowLengthRatio !== null && local.altitudeDeg > -0.5) {
+        this.skyShadowMesh.visible = true;
+        const shLen = Math.min(SKY_RING_MAX_R - 2.5, SKY_GNOMON_H * local.shadowLengthRatio);
+        this.skyShadowMesh.scale.set(1, 1, Math.max(0.2, shLen));
+        const shAz = local.shadowAzimuthDeg * DEG2RAD;
+        this.skyShadowMesh.rotation.y = Math.atan2(Math.sin(shAz), -Math.cos(shAz));
+      } else {
+        this.skyShadowMesh.visible = false;
+      }
+
+      // Rebuild overhead sun arcs when day/location/tilt changes
+      const pathKey = `${Math.round(this.sim.dayOfYear * 2)}|${this.sim.latitude.toFixed(1)}|${this.sim.obliquityDeg.toFixed(1)}`;
+      if (pathKey !== this.lastSkyPathKey) {
+        this.rebuildVRSkyArcs(orbital);
+        this.lastSkyPathKey = pathKey;
+      }
+    }
+  }
+
+  private rebuildVRSkyArcs(orbital: OrbitalState) {
+    const r = SKY_DOME_R * 0.945;
+    const makeSegs = (doy: number) => {
+      const pts = computeDailySunPath(doy, this.sim.latitude, this.sim.longitude, orbital.obliquityDeg, undefined, 72);
+      const verts: THREE.Vector3[] = [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        if (pts[i].altitudeDeg >= -0.3 && pts[i + 1].altitudeDeg >= -0.3) {
+          verts.push(
+            new THREE.Vector3(pts[i].skyPos.x * r, pts[i].skyPos.y * r, pts[i].skyPos.z * r),
+            new THREE.Vector3(pts[i + 1].skyPos.x * r, pts[i + 1].skyPos.y * r, pts[i + 1].skyPos.z * r),
+          );
+        }
+      }
+      return verts;
+    };
+
+    const todayVerts = makeSegs(orbital.dayOfYear);
+    this.skyTodayArc.geometry.dispose();
+    this.skyTodayArc.geometry = new THREE.BufferGeometry().setFromPoints(
+      todayVerts.length ? todayVerts : [new THREE.Vector3()],
+    );
+
+    while (this.skySeasonalGroup.children.length > 0) {
+      const c = this.skySeasonalGroup.children[0];
+      this.skySeasonalGroup.remove(c);
+    }
+
+    for (const ref of [
+      { doy: JUNE_SOLSTICE_DOY, col: 0xf59e0b },
+      { doy: MARCH_EQUINOX_DOY, col: 0x34d399 },
+      { doy: DECEMBER_SOLSTICE_DOY, col: 0x60a5fa },
+    ]) {
+      const segs = makeSegs(ref.doy);
+      if (segs.length === 0) continue;
+      const line = new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(segs),
+        new THREE.LineDashedMaterial({ color: ref.col, transparent: true, opacity: 0.44, dashSize: 1.0, gapSize: 0.8 }),
+      );
+      line.computeLineDistances();
+      this.skySeasonalGroup.add(line);
+    }
+  }
+
+  private emitState(force = false) {
+    const now = performance.now();
+    if (!force && now - this.lastSyncToReactMs < 350) return;
+    this.lastSyncToReactMs = now;
+    this.callbacks.onStateChange({ ...this.sim });
+  }
+
+  private renderFrame = () => {
+    if (this.disposed) return;
+
+    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const elapsed = this.clock.elapsedTime;
+    const nowMs = performance.now();
+
+    // Advance simulation clock when playing
+    if (this.sim.playing) {
+      if (this.sim.motionMode === 'day') {
+        const nextUtc = this.sim.utcHours + dt * 1.6;
+        if (nextUtc >= 24) {
+          this.sim.dayOfYear = ((this.sim.dayOfYear - 1 + Math.floor(nextUtc / 24)) % DAYS_IN_YEAR) + 1;
+          this.sim.utcHours = nextUtc % 24;
+        } else {
+          this.sim.utcHours = nextUtc;
+        }
+      } else if (this.sim.motionMode === 'year') {
+        const nextDoy = this.sim.dayOfYear + dt * 22;
+        this.sim.dayOfYear = nextDoy > DAYS_IN_YEAR ? ((nextDoy - 1) % DAYS_IN_YEAR) + 1 : nextDoy;
+      } else {
+        this.sim.utcHours = (this.sim.utcHours + dt * 8.0) % 24;
+        const nextDoy = this.sim.dayOfYear + dt * 12;
+        this.sim.dayOfYear = nextDoy > DAYS_IN_YEAR ? ((nextDoy - 1) % DAYS_IN_YEAR) + 1 : nextDoy;
+      }
+      this.emitState(false);
+    }
+
+    this.sunMat.uniforms.uTime.value = elapsed;
+    this.cloudsMesh.rotation.y += dt * 0.012;
+
+    const orbital = computeOrbitalState(this.sim.dayOfYear, this.sim.utcHours, this.sim.obliquityDeg);
+    const local = computeLocalSolarState(orbital, this.sim.latitude, this.sim.longitude);
+    const summary = computeDaySummary(this.sim.dayOfYear, this.sim.latitude, this.sim.longitude, this.sim.obliquityDeg);
+    const tzInfo = resolveTimeZoneInfo(this.sim.dayOfYear, this.sim.longitude, this.sim.timeZone);
+    const clockSegments = computeClockTwilightSegments(
+      this.sim.dayOfYear,
+      this.sim.latitude,
+      this.sim.longitude,
+      tzInfo.offsetHours,
+      this.sim.obliquityDeg,
+    );
+
+    this.updateAstronomicalVisuals(orbital);
+
+    if (!this.isDesktopPreview) {
+      this.updateXRInput(dt);
+    } else if (this.desktopControls) {
+      this.desktopControls.update();
+    }
+
+    this.consoleUI.update(
+      {
+        vrMode: this.vrMode,
+        playing: this.sim.playing,
+        motionMode: this.sim.motionMode,
+        dayOfYear: this.sim.dayOfYear,
+        utcHours: this.sim.utcHours,
+        obliquityDeg: this.sim.obliquityDeg,
+        latitude: this.sim.latitude,
+        longitude: this.sim.longitude,
+        locationName: this.sim.locationName,
+        orbital,
+        local,
+        summary,
+        tzInfo,
+        clockSegments,
+      },
+      nowMs,
+    );
+
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  public handleResize() {
+    if (this.disposed || this.renderer.xr.isPresenting) return;
+    const w = Math.max(this.container.clientWidth, 1);
+    const h = Math.max(this.container.clientHeight, 1);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  public exit() {
+    this.emitState(true);
+    if (this.xrSession) {
+      void this.xrSession.end();
+    } else {
+      this.callbacks.onExit();
+    }
+  }
+
+  public dispose() {
+    this.disposed = true;
+    this.renderer.setAnimationLoop(null);
+    this.resizeObserver.disconnect();
+    if (this.xrSession) {
+      void this.xrSession.end();
+      this.xrSession = null;
+    }
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointermove', this.onDesktopPointerMove);
+    dom.removeEventListener('pointerdown', this.onDesktopPointerDown);
+    dom.removeEventListener('pointerup', this.onDesktopPointerUp);
+    this.desktopControls?.dispose();
+    this.consoleUI.dispose();
+    this.textures.dispose();
+    this.renderer.dispose();
+    if (dom.parentElement === this.container) {
+      this.container.removeChild(dom);
+    }
+  }
+}
