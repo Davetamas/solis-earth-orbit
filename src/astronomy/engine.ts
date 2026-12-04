@@ -154,9 +154,41 @@ export interface AnnualDayPoint {
   daylightHours: number;
   noonAltitudeDeg: number;
   declinationDeg: number;
+  equationOfTimeMin: number;
+  noonShiftMin: number; // -EoT: positive means Solar Noon happens LATER on the clock
+  noonDriftSecPerDay: number; // Daily rate Solar Noon slides later (+s/day) or earlier (-s/day)
   distanceAU: number;
   distanceMillionKm: number;
   orbitalSpeedKmS: number;
+}
+
+export interface SolsticeShiftPoint {
+  offsetDays: number; // Days relative to solstice center (-26..+28)
+  dayOfYear: number; // Wrapped 1..365
+  dateLabel: string;
+  sunriseClockHours: number | null;
+  noonClockHours: number;
+  sunsetClockHours: number | null;
+  daylightHours: number;
+  noonShiftMin: number; // -EoT in minutes
+  noonDriftSecPerDay: number; // Solar Noon daily shift (+ = later)
+  halfDayChangeSecPerDay: number; // Half of daily daylight change (+ = day growing)
+  sunsetChangeSecPerDay: number | null; // noonDrift + halfDayChange
+  sunriseChangeSecPerDay: number | null; // noonDrift - halfDayChange
+}
+
+export interface SolsticeShiftWindow {
+  solstice: 'dec' | 'jun';
+  centerDoy: number;
+  tzLabel: string;
+  hasNormalSunEvents: boolean;
+  isWinterForObserver: boolean;
+  points: SolsticeShiftPoint[];
+  earliestSunset: SolsticeShiftPoint | null;
+  latestSunset: SolsticeShiftPoint | null;
+  earliestSunrise: SolsticeShiftPoint | null;
+  latestSunrise: SolsticeShiftPoint | null;
+  solsticeDay: SolsticeShiftPoint;
 }
 
 export interface AnalemmaPoint {
@@ -748,8 +780,20 @@ export function computeSolarAnalemma(
   return points;
 }
 
+function wrapDayOfYear(doy: number): number {
+  const m = ((doy - 1) % DAYS_IN_YEAR + DAYS_IN_YEAR) % DAYS_IN_YEAR;
+  return m + 1;
+}
+
+function wrapHourDiff(a: number, b: number): number {
+  let d = a - b;
+  if (d > 12) d -= 24;
+  if (d < -12) d += 24;
+  return d;
+}
+
 /**
- * Compute 365-day annual daylight & solar noon profile for the annual curve chart.
+ * Compute 365-day annual daylight, Sun distance, & Solar Noon clock-shift profile.
  */
 export function computeAnnualProfile(
   latitudeDeg: number,
@@ -762,18 +806,171 @@ export function computeAnnualProfile(
   for (let doy = 1; doy <= DAYS_IN_YEAR + 1; doy += stepDays) {
     const clampedDoy = Math.min(doy, DAYS_IN_YEAR);
     const orb = computeOrbitalState(clampedDoy, 12, obliquityDeg, eccentricity);
+    const orbPrev = computeOrbitalState(wrapDayOfYear(clampedDoy - 1), 12, obliquityDeg, eccentricity);
+    const orbNext = computeOrbitalState(wrapDayOfYear(clampedDoy + 1), 12, obliquityDeg, eccentricity);
     const sum = computeDaySummary(clampedDoy, latitudeDeg, longitudeDeg, obliquityDeg, eccentricity);
+    // Solar Noon clock shift = -EoT; derivative (+sec/day) tells how fast Noon slides LATER on the clock!
+    const noonDriftSecPerDay = (-(orbNext.equationOfTimeMin - orbPrev.equationOfTimeMin) / 2) * 60;
     result.push({
       dayOfYear: clampedDoy,
       daylightHours: sum.daylightHours,
       noonAltitudeDeg: sum.solarNoonAltitudeDeg,
       declinationDeg: orb.solarDeclinationDeg,
+      equationOfTimeMin: orb.equationOfTimeMin,
+      noonShiftMin: -orb.equationOfTimeMin,
+      noonDriftSecPerDay,
       distanceAU: orb.distanceAU,
       distanceMillionKm: orb.distanceMillionKm,
       orbitalSpeedKmS: orb.orbitalSpeedKmS,
     });
   }
   return result;
+}
+
+/**
+ * Compute a high-resolution daily window centered on the December or June Solstice
+ * demonstrating why Earliest Sunset, Shortest Day, and Latest Sunrise occur on 3 different dates
+ * due to the tug-of-war between daily daylight change and Solar Noon clock drift.
+ */
+export function computeSolsticeShiftWindow(
+  solstice: 'dec' | 'jun',
+  latitudeDeg: number,
+  longitudeDeg: number,
+  obliquityDeg: number = EARTH_DEFAULT_OBLIQUITY_DEG,
+  timeZone?: string,
+  eccentricity: number = EARTH_ECCENTRICITY,
+): SolsticeShiftWindow {
+  const centerDoy = solstice === 'dec' ? DECEMBER_SOLSTICE_DOY : JUNE_SOLSTICE_DOY;
+  const tz = resolveTimeZoneInfo(centerDoy, longitudeDeg, timeZone);
+  const startOffset = -26;
+  const endOffset = 28;
+
+  // Pre-compute raw summaries across [startOffset - 1 .. endOffset + 1] for exact central-difference rates
+  const raw = new Map<
+    number,
+    {
+      doy: number;
+      sum: DaySummary;
+      eotMin: number;
+    }
+  >();
+
+  for (let off = startOffset - 1; off <= endOffset + 1; off++) {
+    const doy = wrapDayOfYear(centerDoy + off);
+    const sum = computeDaySummary(doy, latitudeDeg, longitudeDeg, obliquityDeg, eccentricity);
+    const orb = computeOrbitalState(doy, 12, obliquityDeg, eccentricity);
+    raw.set(off, { doy, sum, eotMin: orb.equationOfTimeMin });
+  }
+
+  // Reference clock hours at center solstice to unwrap curves smoothly across midnight if needed
+  const centerRaw = raw.get(0)!;
+  const refNoon = normalizeHours(centerRaw.sum.solarNoonUtcHours + tz.offsetHours);
+  const refRise =
+    centerRaw.sum.sunriseUtcHours !== null ? normalizeHours(centerRaw.sum.sunriseUtcHours + tz.offsetHours) : null;
+  const refSet =
+    centerRaw.sum.sunsetUtcHours !== null ? normalizeHours(centerRaw.sum.sunsetUtcHours + tz.offsetHours) : null;
+
+  const unwrapNear = (rawH: number, refH: number) => refH + wrapHourDiff(rawH, refH);
+
+  const points: SolsticeShiftPoint[] = [];
+  let hasNormalSunEvents = true;
+
+  for (let off = startOffset; off <= endOffset; off++) {
+    const prev = raw.get(off - 1)!;
+    const curr = raw.get(off)!;
+    const next = raw.get(off + 1)!;
+
+    const noonRaw = normalizeHours(curr.sum.solarNoonUtcHours + tz.offsetHours);
+    const noonClockHours = unwrapNear(noonRaw, refNoon);
+
+    let sunriseClockHours: number | null = null;
+    let sunsetClockHours: number | null = null;
+    let sunriseChangeSecPerDay: number | null = null;
+    let sunsetChangeSecPerDay: number | null = null;
+
+    const noonDriftSecPerDay = (wrapHourDiff(next.sum.solarNoonUtcHours, prev.sum.solarNoonUtcHours) / 2) * 3600;
+    const halfDayChangeSecPerDay = ((next.sum.daylightHours - prev.sum.daylightHours) / 2) * 1800;
+
+    if (
+      curr.sum.sunriseUtcHours !== null &&
+      curr.sum.sunsetUtcHours !== null &&
+      refRise !== null &&
+      refSet !== null
+    ) {
+      sunriseClockHours = unwrapNear(normalizeHours(curr.sum.sunriseUtcHours + tz.offsetHours), refRise);
+      sunsetClockHours = unwrapNear(normalizeHours(curr.sum.sunsetUtcHours + tz.offsetHours), refSet);
+
+      if (
+        prev.sum.sunriseUtcHours !== null &&
+        next.sum.sunriseUtcHours !== null &&
+        prev.sum.sunsetUtcHours !== null &&
+        next.sum.sunsetUtcHours !== null
+      ) {
+        sunriseChangeSecPerDay = (wrapHourDiff(next.sum.sunriseUtcHours, prev.sum.sunriseUtcHours) / 2) * 3600;
+        sunsetChangeSecPerDay = (wrapHourDiff(next.sum.sunsetUtcHours, prev.sum.sunsetUtcHours) / 2) * 3600;
+      }
+    } else {
+      hasNormalSunEvents = false;
+    }
+
+    points.push({
+      offsetDays: off,
+      dayOfYear: curr.doy,
+      dateLabel: formatDayOfYear(curr.doy).label,
+      sunriseClockHours,
+      noonClockHours,
+      sunsetClockHours,
+      daylightHours: curr.sum.daylightHours,
+      noonShiftMin: -curr.eotMin,
+      noonDriftSecPerDay,
+      halfDayChangeSecPerDay,
+      sunsetChangeSecPerDay,
+      sunriseChangeSecPerDay,
+    });
+  }
+
+  let earliestSunset: SolsticeShiftPoint | null = null;
+  let latestSunset: SolsticeShiftPoint | null = null;
+  let earliestSunrise: SolsticeShiftPoint | null = null;
+  let latestSunrise: SolsticeShiftPoint | null = null;
+
+  if (hasNormalSunEvents) {
+    for (const p of points) {
+      if (p.sunsetClockHours !== null) {
+        if (!earliestSunset || p.sunsetClockHours < earliestSunset.sunsetClockHours!) earliestSunset = p;
+        if (!latestSunset || p.sunsetClockHours > latestSunset.sunsetClockHours!) latestSunset = p;
+      }
+      if (p.sunriseClockHours !== null) {
+        if (!earliestSunrise || p.sunriseClockHours < earliestSunrise.sunriseClockHours!) earliestSunrise = p;
+        if (!latestSunrise || p.sunriseClockHours > latestSunrise.sunriseClockHours!) latestSunrise = p;
+      }
+    }
+  }
+
+  const isWinterForObserver = (solstice === 'dec' && latitudeDeg >= 0) || (solstice === 'jun' && latitudeDeg < 0);
+  // Pick the exact minimum-daylight or maximum-daylight day inside the window (usually offset 0 = Dec 21 / Jun 21)
+  let solsticeDay = points.find((p) => p.offsetDays === 0) ?? points[0];
+  for (const p of points) {
+    if (isWinterForObserver) {
+      if (p.daylightHours < solsticeDay.daylightHours) solsticeDay = p;
+    } else {
+      if (p.daylightHours > solsticeDay.daylightHours) solsticeDay = p;
+    }
+  }
+
+  return {
+    solstice,
+    centerDoy,
+    tzLabel: tz.label,
+    hasNormalSunEvents,
+    isWinterForObserver,
+    points,
+    earliestSunset,
+    latestSunset,
+    earliestSunrise,
+    latestSunrise,
+    solsticeDay,
+  };
 }
 
 /**

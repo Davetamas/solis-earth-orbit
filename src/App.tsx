@@ -395,13 +395,31 @@ export function App() {
 
       const s = step.setup;
       setDayOfYear(s.dayOfYear);
-      setUtcHours(s.utcHours);
+      let targetLat = latitude;
+      let targetLon = longitude;
       if (s.latitude !== undefined && s.longitude !== undefined) {
+        targetLat = s.latitude;
+        targetLon = s.longitude;
         const presetMatch = PRESET_LOCATIONS.find(
           (p) => Math.abs(p.latitude - s.latitude!) < 0.2 && Math.abs(p.longitude - s.longitude!) < 0.2,
         );
         handlePickLocation(s.latitude, s.longitude, s.locationName, s.locationRegion, presetMatch?.timeZone);
+      } else if (step.interactiveWidget === 'solstice-shift' && Math.abs(latitude) >= 65) {
+        // Switch polar spots gently to Budapest so the user immediately sees real sunrise/sunset curves
+        const bp = PRESET_LOCATIONS[0];
+        targetLat = bp.latitude;
+        targetLon = bp.longitude;
+        handlePickLocation(bp.latitude, bp.longitude, bp.name, bp.region, bp.timeZone);
       }
+
+      if (step.interactiveWidget === 'solstice-shift') {
+        // Snap UTC directly to exact Solar Noon for the active city so Sun sits on the Analemma figure-8!
+        const sum = computeDaySummary(s.dayOfYear, targetLat, targetLon, s.obliquityDeg ?? obliquityDeg);
+        setUtcHours(sum.solarNoonUtcHours);
+      } else {
+        setUtcHours(s.utcHours);
+      }
+
       if (s.obliquityDeg !== undefined) {
         setObliquityDeg(s.obliquityDeg);
       }
@@ -418,8 +436,11 @@ export function App() {
         showSunRays: s.showSunRays ?? prev.showSunRays,
         exaggerateEccentricity: s.exaggerateEccentricity ?? prev.exaggerateEccentricity,
       }));
+      if (s.showAnalemma !== undefined) {
+        setSkyOptions((prev) => ({ ...prev, showAnalemma: s.showAnalemma! }));
+      }
     },
-    [handlePickLocation],
+    [handlePickLocation, latitude, longitude, obliquityDeg],
   );
 
   // Convert desired Local Wall-Clock Time back to exact UTC hours for smooth scrubbing
@@ -699,6 +720,20 @@ export function App() {
           {lessonIndex !== null && (
             <GuidedLessons
               activeIndex={lessonIndex}
+              latitude={latitude}
+              longitude={longitude}
+              locationName={locationName}
+              timeZone={timeZone}
+              obliquityDeg={obliquityDeg}
+              dayOfYear={dayOfYear}
+              onSelectDay={(d) => {
+                setPlaying(false);
+                setDayOfYear(d);
+              }}
+              onUseMidLatitude={() => {
+                const bp = PRESET_LOCATIONS[0];
+                handlePickLocation(bp.latitude, bp.longitude, bp.name, bp.region, bp.timeZone);
+              }}
               onSelectStep={applyLessonStep}
               onClose={() => setLessonIndex(null)}
             />
@@ -931,6 +966,7 @@ export function App() {
                 obliquityDeg={obliquityDeg}
                 dayOfYear={dayOfYear}
                 onSelectDay={(d) => setDayOfYear(d)}
+                onOpenSolsticeLesson={() => applyLessonStep(GUIDED_LESSONS.length - 1)}
               />
             </div>
           </div>

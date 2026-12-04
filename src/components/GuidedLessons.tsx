@@ -7,6 +7,7 @@ import {
   PERIHELION_DOY,
 } from '../astronomy/engine';
 import type { SpaceCameraMode } from '../three/SpaceSceneController';
+import { SolsticeShiftExplorer } from './SolsticeShiftExplorer';
 
 export interface LessonStep {
   id: string;
@@ -15,6 +16,7 @@ export interface LessonStep {
   body: string;
   takeaway: string;
   experiment: string;
+  interactiveWidget?: 'solstice-shift';
   setup: {
     dayOfYear: number;
     utcHours: number;
@@ -30,6 +32,7 @@ export interface LessonStep {
     showSunRays?: boolean;
     showAxis?: boolean;
     showLatCircles?: boolean;
+    showAnalemma?: boolean;
     exaggerateEccentricity?: boolean;
   };
 }
@@ -197,21 +200,66 @@ export const GUIDED_LESSONS: LessonStep[] = [
       exaggerateEccentricity: false,
     },
   },
+  {
+    id: 'earliest-sunset-paradox',
+    title: '8. Why Earliest Sunset ≠ Dec 21',
+    tag: 'Solar Noon Drift · Analemma',
+    body: 'In December, a real solar day is ~24h 00m 30s long (due to Earth speeding up near Perihelion + its 23.4° tilt), so Solar Noon slides ~30 seconds LATER on your watch every single day.',
+    takeaway: 'Near Dec 21 daylight barely shrinks, so that +30s/day clock slide wins — pushing Sunset later starting ~Dec 11 and keeping Sunrise getting later until ~Jan 1!',
+    experiment: 'Click the 3 dates below or drag across the curves while watching the Figure-8 Analemma in the Sky Dome!',
+    interactiveWidget: 'solstice-shift',
+    setup: {
+      dayOfYear: DECEMBER_SOLSTICE_DOY,
+      utcHours: 10.7,
+      cameraMode: 'orbit',
+      viewMode: 'split',
+      obliquityDeg: EARTH_DEFAULT_OBLIQUITY_DEG,
+      playing: false,
+      showAxis: true,
+      showLatCircles: true,
+      showSunRays: true,
+      showAnalemma: true,
+      exaggerateEccentricity: false,
+    },
+  },
 ];
 
 interface Props {
   activeIndex: number;
+  latitude: number;
+  longitude: number;
+  locationName: string;
+  timeZone?: string;
+  obliquityDeg: number;
+  dayOfYear: number;
+  onSelectDay: (doy: number) => void;
+  onUseMidLatitude: () => void;
   onSelectStep: (idx: number) => void;
   onClose: () => void;
 }
 
-export function GuidedLessons({ activeIndex, onSelectStep, onClose }: Props) {
+export function GuidedLessons({
+  activeIndex,
+  latitude,
+  longitude,
+  locationName,
+  timeZone,
+  obliquityDeg,
+  dayOfYear,
+  onSelectDay,
+  onUseMidLatitude,
+  onSelectStep,
+  onClose,
+}: Props) {
   const step = GUIDED_LESSONS[activeIndex];
   const isFirst = activeIndex === 0;
   const isLast = activeIndex === GUIDED_LESSONS.length - 1;
 
   return (
-    <aside className="lesson-card" aria-label="Interactive Learning Guide">
+    <aside
+      className={`lesson-card ${step.interactiveWidget ? 'is-interactive-lesson' : ''}`}
+      aria-label="Interactive Learning Guide"
+    >
       <div className="lesson-card-top">
         <div className="lesson-badge">
           <BookOpen size={13} aria-hidden="true" />
@@ -225,6 +273,19 @@ export function GuidedLessons({ activeIndex, onSelectStep, onClose }: Props) {
       <h3 className="lesson-title">{step.title}</h3>
       <p className="lesson-body">{step.body}</p>
       <p className="lesson-takeaway">{step.takeaway}</p>
+
+      {step.interactiveWidget === 'solstice-shift' && (
+        <SolsticeShiftExplorer
+          latitude={latitude}
+          longitude={longitude}
+          locationName={locationName}
+          timeZone={timeZone}
+          obliquityDeg={obliquityDeg}
+          dayOfYear={dayOfYear}
+          onSelectDay={onSelectDay}
+          onUseMidLatitude={onUseMidLatitude}
+        />
+      )}
 
       <div className="lesson-experiment">
         <Sparkles size={14} aria-hidden="true" className="icon-gold" />

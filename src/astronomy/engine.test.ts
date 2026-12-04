@@ -10,6 +10,7 @@ import {
   computeDaySummary,
   computeLocalSolarState,
   computeOrbitalState,
+  computeSolsticeShiftWindow,
   formatHoursHHMM,
   latLonToSphereVec3,
   normalizeHours,
@@ -161,5 +162,24 @@ describe('Solis Astronomical Physics Engine', () => {
     expect(nyJunTz.offsetHours).toBe(-4);
     expect(normalizeHours((nyJun.sunriseUtcHours ?? 0) + nyJunTz.offsetHours)).toBeCloseTo(5.42, 1);
     expect(normalizeHours((nyJun.sunsetUtcHours ?? 0) + nyJunTz.offsetHours)).toBeCloseTo(20.51, 1);
+  });
+
+  it('captures Earliest Sunset (~Dec 11), Shortest Day (Dec 21), and Latest Sunrise (~Jan 1) offset in Budapest', () => {
+    const win = computeSolsticeShiftWindow('dec', 47.4979, 19.0402, undefined, 'Europe/Budapest');
+    expect(win.hasNormalSunEvents).toBe(true);
+    expect(win.isWinterForObserver).toBe(true);
+    expect(win.earliestSunset).not.toBeNull();
+    expect(win.latestSunrise).not.toBeNull();
+
+    // Earliest sunset precedes Dec 21 by ~9–11 days; latest sunrise follows Dec 21 by ~10–12 days
+    expect(win.earliestSunset!.offsetDays).toBeLessThanOrEqual(-8);
+    expect(win.earliestSunset!.offsetDays).toBeGreaterThanOrEqual(-13);
+    expect(win.solsticeDay.dayOfYear).toBe(DECEMBER_SOLSTICE_DOY);
+    expect(win.latestSunrise!.offsetDays).toBeGreaterThanOrEqual(9);
+    expect(win.latestSunrise!.offsetDays).toBeLessThanOrEqual(14);
+
+    // Solar Noon slides ~+30 sec/day later right across Dec 21
+    expect(win.solsticeDay.noonDriftSecPerDay).toBeGreaterThan(26);
+    expect(win.solsticeDay.noonDriftSecPerDay).toBeLessThan(33);
   });
 });
