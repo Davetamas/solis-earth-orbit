@@ -4,11 +4,13 @@ import type { Topology, GeometryCollection } from 'topojson-specification';
 import landAtlas from 'world-atlas/land-50m.json';
 
 export interface EarthTextureBundle {
-  dayMap: THREE.CanvasTexture;
-  nightMap: THREE.CanvasTexture;
-  specularMap: THREE.CanvasTexture;
-  cloudsMap: THREE.CanvasTexture;
+  dayMap: THREE.Texture;
+  nightMap: THREE.Texture;
+  specularMap: THREE.Texture;
+  normalMap: THREE.Texture;
+  cloudsMap: THREE.Texture;
   landPaths: Array<Array<[number, number]>>; // outer rings in [lon, lat] for 2D mini-map reuse
+  applyToMaterials: (earthMat: THREE.ShaderMaterial, cloudsMat: THREE.ShaderMaterial) => void;
   dispose: () => void;
 }
 
@@ -176,7 +178,15 @@ export function getLandRings(): Array<Array<[number, number]>> {
   return cachedLandRings;
 }
 
-export function createEarthTextures(): EarthTextureBundle {
+function createFlatNormalTexture(): THREE.DataTexture {
+  const data = new Uint8Array([128, 128, 255, 255]);
+  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createEarthTextures(maxAnisotropy = 16): EarthTextureBundle {
   const rings = getLandRings();
 
   if (!cachedCanvases) {
@@ -184,34 +194,129 @@ export function createEarthTextures(): EarthTextureBundle {
   }
   const { dayCanvas, nightCanvas, specCanvas, cloudCanvas } = cachedCanvases;
 
-  const makeTex = (canvas: HTMLCanvasElement, isColor: boolean): THREE.CanvasTexture => {
+  const aniso = Math.max(4, Math.min(16, maxAnisotropy));
+
+  const makeFallbackTex = (canvas: HTMLCanvasElement, isColor: boolean): THREE.CanvasTexture => {
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.anisotropy = 8;
+    tex.anisotropy = aniso;
     tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.needsUpdate = true;
     return tex;
   };
 
-  const dayMap = makeTex(dayCanvas, true);
-  const nightMap = makeTex(nightCanvas, true);
-  const specularMap = makeTex(specCanvas, false);
-  const cloudsMap = makeTex(cloudCanvas, true);
+  // Instant 0ms offline-safe fallback maps
+  const fallbackDay = makeFallbackTex(dayCanvas, true);
+  const fallbackNight = makeFallbackTex(nightCanvas, true);
+  const fallbackSpec = makeFallbackTex(specCanvas, false);
+  const fallbackClouds = makeFallbackTex(cloudCanvas, true);
+  const fallbackNormal = createFlatNormalTexture();
 
-  return {
-    dayMap,
-    nightMap,
-    specularMap,
-    cloudsMap,
+  const bundle: EarthTextureBundle = {
+    dayMap: fallbackDay,
+    nightMap: fallbackNight,
+    specularMap: fallbackSpec,
+    normalMap: fallbackNormal,
+    cloudsMap: fallbackClouds,
     landPaths: rings,
-    dispose: () => {
-      dayMap.dispose();
-      nightMap.dispose();
-      specularMap.dispose();
-      cloudsMap.dispose();
-    },
+    applyToMaterials: () => {},
+    dispose: () => {},
   };
+
+  const extraLoadedTextures: THREE.Texture[] = [];
+  let boundEarthMat: THREE.ShaderMaterial | null = null;
+  let boundCloudsMat: THREE.ShaderMaterial | null = null;
+  let isDisposed = false;
+  let nasaNormalLoaded = false;
+
+  const baseUrl = import.meta.env.BASE_URL || './';
+  const loader = new THREE.TextureLoader();
+
+  const configureTex = (tex: THREE.Texture, isColor: boolean) => {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.anisotropy = aniso;
+    tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.needsUpdate = true;
+  };
+
+  const syncUniforms = () => {
+    if (isDisposed) return;
+    if (boundEarthMat) {
+      boundEarthMat.uniforms.uDayMap.value = bundle.dayMap;
+      boundEarthMat.uniforms.uNightMap.value = bundle.nightMap;
+      boundEarthMat.uniforms.uSpecMap.value = bundle.specularMap;
+      boundEarthMat.uniforms.uNormalMap.value = bundle.normalMap;
+      boundEarthMat.uniforms.uCloudsMap.value = bundle.cloudsMap;
+      boundEarthMat.uniforms.uNormalScale.value = nasaNormalLoaded ? 1.45 : 0.0;
+      boundEarthMat.uniforms.uCloudUseLuma.value = 0.0;
+    }
+    if (boundCloudsMat) {
+      boundCloudsMat.uniforms.uCloudsMap.value = bundle.cloudsMap;
+      boundCloudsMat.uniforms.uCloudUseLuma.value = 0.0;
+    }
+  };
+
+  bundle.applyToMaterials = (earthMat, cloudsMat) => {
+    boundEarthMat = earthMat;
+    boundCloudsMat = cloudsMat;
+    syncUniforms();
+  };
+
+  // Progressively swap in bundled NASA Blue Marble, SRTM Normal, Specular, Black Marble Lights, & Satellite Clouds
+  const loadMap = (
+    filename: string,
+    isColor: boolean,
+    onReady: (tex: THREE.Texture) => void,
+  ) => {
+    loader.load(
+      `${baseUrl}textures/${filename}`,
+      (tex) => {
+        if (isDisposed) {
+          tex.dispose();
+          return;
+        }
+        configureTex(tex, isColor);
+        extraLoadedTextures.push(tex);
+        onReady(tex);
+        syncUniforms();
+      },
+      undefined,
+      () => {
+        // Silently keep offline procedural canvas fallback if asset unavailable
+      },
+    );
+  };
+
+  loadMap('earth-day.jpg', true, (t) => {
+    bundle.dayMap = t;
+  });
+  loadMap('earth-normal.jpg', false, (t) => {
+    bundle.normalMap = t;
+    nasaNormalLoaded = true;
+  });
+  loadMap('earth-specular.jpg', false, (t) => {
+    bundle.specularMap = t;
+  });
+  loadMap('earth-lights.png', true, (t) => {
+    bundle.nightMap = t;
+  });
+  loadMap('earth-clouds.png', false, (t) => {
+    bundle.cloudsMap = t;
+  });
+
+  bundle.dispose = () => {
+    isDisposed = true;
+    fallbackDay.dispose();
+    fallbackNight.dispose();
+    fallbackSpec.dispose();
+    fallbackClouds.dispose();
+    fallbackNormal.dispose();
+    for (const t of extraLoadedTextures) t.dispose();
+  };
+
+  return bundle;
 }
 
 function synthesizeEarthCanvases(rings: Array<Array<[number, number]>>) {

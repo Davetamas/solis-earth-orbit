@@ -676,7 +676,7 @@ export function App() {
               </span>
             </div>
             <div className="hud-scale-note">
-              Observatory scale (bodies enlarged for clarity · orbit shape e = 0.0167 &amp; angles 100% true · click Earth to move spot)
+              Scroll over Earth to zoom right in · Double-click Earth/Sun to focus · Click Earth to pick spot
             </div>
           </div>
 

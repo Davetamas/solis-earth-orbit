@@ -80,6 +80,62 @@ function makeTextSprite(text: string, subtext: string | null, accentColor: strin
   return sprite;
 }
 
+function makeAngleBadge(deg: number, scale = 1.05): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 160;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 160, 64);
+
+  ctx.fillStyle = 'rgba(7, 13, 28, 0.90)';
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(8, 8, 144, 48, 14);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#7dd3fc';
+  ctx.font = '700 28px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${deg.toFixed(1)}°`, 80, 33);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  sprite.scale.set(scale, scale * 0.4, 1);
+  return sprite;
+}
+
+function buildTiltWedgeGeometry(
+  obliquityDeg: number,
+  innerRadius: number,
+  outerRadius: number,
+  segments = 24,
+): THREE.BufferGeometry {
+  const epsRad = obliquityDeg * DEG2RAD;
+  const positions: number[] = [];
+  for (let i = 0; i < segments; i++) {
+    const a0 = (i / segments) * epsRad;
+    const a1 = ((i + 1) / segments) * epsRad;
+    const iy0 = innerRadius * Math.cos(a0);
+    const iz0 = -innerRadius * Math.sin(a0);
+    const iy1 = innerRadius * Math.cos(a1);
+    const iz1 = -innerRadius * Math.sin(a1);
+    const oy0 = outerRadius * Math.cos(a0);
+    const oz0 = -outerRadius * Math.sin(a0);
+    const oy1 = outerRadius * Math.cos(a1);
+    const oz1 = -outerRadius * Math.sin(a1);
+
+    positions.push(0, iy0, iz0, 0, oy0, oz0, 0, oy1, oz1);
+    positions.push(0, iy0, iz0, 0, oy1, oz1, 0, iy1, iz1);
+  }
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geom;
+}
+
 function createLatitudeRing(latDeg: number, radius: number, color: number, opacity: number, dashed = false): THREE.Line {
   const latRad = latDeg * DEG2RAD;
   const r = radius * Math.cos(latRad);
@@ -123,6 +179,8 @@ export class SpaceSceneController {
   private northPoleLabelSprite!: THREE.Sprite;
   private eclipticNormalGroup: THREE.Group;
   private tiltArcMesh: THREE.Line;
+  private tiltWedgeMesh: THREE.Mesh;
+  private tiltAngleSprite: THREE.Sprite | null = null;
   private latCirclesGroup: THREE.Group;
   private sunRaysGroup: THREE.Group;
   private orbitRingGroup: THREE.Group;
@@ -191,8 +249,14 @@ export class SpaceSceneController {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.065;
-    this.controls.minDistance = 3.1;
-    this.controls.maxDistance = 135;
+    // Responsive pan/zoom + cursor-targeted zooming so you can scroll straight into Earth from Full Orbit!
+    this.controls.zoomToCursor = true;
+    this.controls.screenSpacePanning = true;
+    this.controls.panSpeed = 2.6;
+    this.controls.zoomSpeed = 1.45;
+    this.controls.rotateSpeed = 0.85;
+    this.controls.minDistance = 2.08; // Low-Earth-orbit close-up (~0.23 above surface!)
+    this.controls.maxDistance = 140;
     this.controls.addEventListener('start', () => {
       this.cameraTransitionAlpha = 0;
     });
@@ -246,24 +310,37 @@ export class SpaceSceneController {
     this.earthOrbitCarrier = new THREE.Group();
     this.scene.add(this.earthOrbitCarrier);
 
-    // Ecliptic perpendicular (0° tilt reference rod)
+    // Ecliptic perpendicular (0° vertical orbital normal reference rod)
     this.eclipticNormalGroup = new THREE.Group();
     const perpGeom = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, -EARTH_RADIUS * 1.45, 0),
-      new THREE.Vector3(0, EARTH_RADIUS * 1.65, 0),
+      new THREE.Vector3(0, EARTH_RADIUS * 1.72, 0),
     ]);
     const perpLine = new THREE.Line(
       perpGeom,
-      new THREE.LineDashedMaterial({ color: 0x64748b, transparent: true, opacity: 0.55, dashSize: 0.14, gapSize: 0.1 }),
+      new THREE.LineDashedMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.72, dashSize: 0.14, gapSize: 0.09 }),
     );
     perpLine.computeLineDistances();
     this.eclipticNormalGroup.add(perpLine);
     this.earthOrbitCarrier.add(this.eclipticNormalGroup);
 
-    // Tilt angle arc between ecliptic normal and North Pole
+    // Translucent cyan shaded sector wedge between 0° vertical and tilted North Pole
+    this.tiltWedgeMesh = new THREE.Mesh(
+      new THREE.BufferGeometry(),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.eclipticNormalGroup.add(this.tiltWedgeMesh);
+
+    // Crisp cyan outer angle arc between ecliptic normal and North Pole
     this.tiltArcMesh = new THREE.Line(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 }),
+      new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.96 }),
     );
     this.eclipticNormalGroup.add(this.tiltArcMesh);
 
@@ -283,23 +360,27 @@ export class SpaceSceneController {
     this.earthSpinGroup = new THREE.Group();
     this.earthTiltGroup.add(this.earthSpinGroup);
 
-    // Generate Earth textures & shader materials
-    this.textures = createEarthTextures();
+    // Load photorealistic NASA Earth textures (instant procedural fallback + 16x anisotropy)
+    this.textures = createEarthTextures(this.renderer.capabilities.getMaxAnisotropy());
     this.earthMat = createEarthShaderMaterial(
       this.textures.dayMap,
       this.textures.nightMap,
       this.textures.specularMap,
+      this.textures.normalMap,
+      this.textures.cloudsMap,
     );
     this.cloudsMat = createCloudsShaderMaterial(this.textures.cloudsMap);
+    this.textures.applyToMaterials(this.earthMat, this.cloudsMat);
     this.atmoMat = createAtmosphereShaderMaterial();
 
-    this.earthMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_RADIUS, 72, 72), this.earthMat);
+    // High-tessellation 128x96 sphere so close-up Earth horizons are silky smooth
+    this.earthMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_RADIUS, 128, 96), this.earthMat);
     this.earthSpinGroup.add(this.earthMesh);
 
-    this.cloudsMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_RADIUS * 1.013, 64, 64), this.cloudsMat);
+    this.cloudsMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_RADIUS * 1.011, 96, 72), this.cloudsMat);
     this.earthSpinGroup.add(this.cloudsMesh);
 
-    const atmoMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_RADIUS * 1.065, 64, 64), this.atmoMat);
+    const atmoMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_RADIUS * 1.06, 80, 64), this.atmoMat);
     this.earthTiltGroup.add(atmoMesh);
 
     // Observer pin + local tangent horizon disc inside spinning frame
@@ -320,12 +401,13 @@ export class SpaceSceneController {
     this.prevEarthPos.copy(this.earthOrbitCarrier.position);
     this.snapCameraForMode('orbit', true);
 
-    // Pointer interaction listeners
+    // Pointer interaction listeners (including double-click Earth/Sun to focus instantly!)
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDown);
     dom.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('pointermove', this.handlePointerMove);
     dom.addEventListener('pointerleave', this.handlePointerLeave);
+    dom.addEventListener('dblclick', this.handleDoubleClick);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
@@ -586,14 +668,38 @@ export class SpaceSceneController {
     }
 
     const arcPts: THREE.Vector3[] = [];
-    const arcR = EARTH_RADIUS * 1.38;
-    const steps = 24;
+    const innerR = EARTH_RADIUS * 1.04;
+    const outerR = EARTH_RADIUS * 1.46;
+    const steps = 28;
     for (let i = 0; i <= steps; i++) {
       const a = (i / steps) * obliquityDeg * DEG2RAD;
-      arcPts.push(new THREE.Vector3(0, arcR * Math.cos(a), -arcR * Math.sin(a)));
+      arcPts.push(new THREE.Vector3(0, outerR * Math.cos(a), -outerR * Math.sin(a)));
     }
     this.tiltArcMesh.geometry.dispose();
     this.tiltArcMesh.geometry = new THREE.BufferGeometry().setFromPoints(arcPts);
+
+    this.tiltWedgeMesh.geometry.dispose();
+    this.tiltWedgeMesh.geometry =
+      Math.abs(obliquityDeg) > 0.4
+        ? buildTiltWedgeGeometry(obliquityDeg, innerR, outerR, steps)
+        : new THREE.BufferGeometry();
+
+    // Dynamic 23.4° angle badge positioned cleanly at the midpoint of the tilt arc
+    if (this.tiltAngleSprite) {
+      this.eclipticNormalGroup.remove(this.tiltAngleSprite);
+      this.tiltAngleSprite.material.map?.dispose();
+      this.tiltAngleSprite.material.dispose();
+      this.tiltAngleSprite = null;
+    }
+    if (Math.abs(obliquityDeg) > 0.5) {
+      const badge = makeAngleBadge(obliquityDeg, 0.88);
+      const midA = (obliquityDeg * 0.5) * DEG2RAD;
+      const badgeR = EARTH_RADIUS * 1.48;
+      badge.position.set(0, badgeR * Math.cos(midA), -badgeR * Math.sin(midA));
+      badge.visible = this.cameraMode !== 'north-pole';
+      this.tiltAngleSprite = badge;
+      this.eclipticNormalGroup.add(badge);
+    }
 
     this.currentObliquityBuilt = obliquityDeg;
   }
@@ -732,6 +838,10 @@ export class SpaceSceneController {
     if (this.northPoleLabelSprite) {
       this.northPoleLabelSprite.visible = this.cameraMode !== 'north-pole';
     }
+    if (this.tiltAngleSprite) {
+      // Show live angle badge cleanly whenever close/mid distance and not looking straight down North Pole
+      this.tiltAngleSprite.visible = this.cameraMode !== 'north-pole' && camDistEarth < 30;
+    }
   }
 
   public setFollowEarth(follow: boolean) {
@@ -799,6 +909,7 @@ export class SpaceSceneController {
   public setOptions(opts: Partial<SpaceVisualOptions>) {
     this.options = { ...this.options, ...opts };
     this.cloudsMesh.visible = this.options.showClouds;
+    this.earthMat.uniforms.uCloudShadowStrength.value = this.options.showClouds ? 0.28 : 0.0;
     this.axisGroup.visible = this.options.showAxis;
     this.eclipticNormalGroup.visible = this.options.showAxis;
     this.latCirclesGroup.visible = this.options.showLatCircles;
@@ -855,9 +966,9 @@ export class SpaceSceneController {
       this.desiredTarget.copy(earthPos);
       this.desiredCamPos.copy(earthPos).add(offset);
     } else if (mode === 'tilt') {
-      const side = new THREE.Vector3(-sunDir.z, 0.08, sunDir.x).normalize();
-      this.desiredTarget.copy(earthPos);
-      this.desiredCamPos.copy(earthPos).add(side.multiplyScalar(7.2));
+      const side = new THREE.Vector3(-sunDir.z, 0.06, sunDir.x).normalize();
+      this.desiredTarget.copy(earthPos).add(new THREE.Vector3(0, 0.28, 0));
+      this.desiredCamPos.copy(earthPos).add(side.multiplyScalar(8.4)).add(new THREE.Vector3(0, 0.35, 0));
     } else if (mode === 'north-pole') {
       const pole = new THREE.Vector3(
         this.currentOrbital.northPoleWorld.x,
@@ -921,6 +1032,21 @@ export class SpaceSceneController {
     }
   };
 
+  private handleDoubleClick = (e: MouseEvent) => {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+
+    if (this.raycaster.intersectObject(this.earthMesh, false).length > 0) {
+      this.setCameraMode('earth');
+      return;
+    }
+    if (this.raycaster.intersectObject(this.sunMesh, false).length > 0) {
+      this.setCameraMode('orbit');
+    }
+  };
+
   public handleResize() {
     if (this.disposed) return;
     const width = Math.max(this.container.clientWidth, 1);
@@ -938,7 +1064,9 @@ export class SpaceSceneController {
     const elapsed = this.clock.elapsedTime;
 
     this.sunMat.uniforms.uTime.value = elapsed;
-    this.cloudsMesh.rotation.y += dt * 0.012;
+    this.cloudsMesh.rotation.y += dt * 0.008;
+    // Sync cloud drop-shadow U offset cleanly with the drifting 3D cloud mesh
+    this.earthMat.uniforms.uCloudOffsetU.value = (this.cloudsMesh.rotation.y / (Math.PI * 2)) % 1;
 
     if (this.cameraTransitionAlpha > 0.001) {
       const factor = 1 - Math.exp(-dt * 6.5);
@@ -972,6 +1100,7 @@ export class SpaceSceneController {
     dom.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('pointermove', this.handlePointerMove);
     dom.removeEventListener('pointerleave', this.handlePointerLeave);
+    dom.removeEventListener('dblclick', this.handleDoubleClick);
     this.controls.dispose();
     this.textures.dispose();
     this.renderer.dispose();

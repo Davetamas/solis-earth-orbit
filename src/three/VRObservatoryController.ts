@@ -203,6 +203,56 @@ function createVRSkyShaderMaterial(): THREE.ShaderMaterial {
   });
 }
 
+function makeVRAngleBadge(deg: number): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 160;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 160, 64);
+
+  ctx.fillStyle = 'rgba(7, 13, 28, 0.90)';
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(8, 8, 144, 48, 14);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#7dd3fc';
+  ctx.font = '700 28px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${deg.toFixed(1)}°`, 80, 33);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+  sprite.scale.set(0.55, 0.22, 1);
+  return sprite;
+}
+
+function buildVRTiltWedge(obliquityDeg: number, innerR: number, outerR: number, segs = 24): THREE.BufferGeometry {
+  const epsRad = obliquityDeg * DEG2RAD;
+  const pos: number[] = [];
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * epsRad;
+    const a1 = ((i + 1) / segs) * epsRad;
+    const iy0 = innerR * Math.cos(a0);
+    const iz0 = -innerR * Math.sin(a0);
+    const iy1 = innerR * Math.cos(a1);
+    const iz1 = -innerR * Math.sin(a1);
+    const oy0 = outerR * Math.cos(a0);
+    const oz0 = -outerR * Math.sin(a0);
+    const oy1 = outerR * Math.cos(a1);
+    const oz1 = -outerR * Math.sin(a1);
+    pos.push(0, iy0, iz0, 0, oy0, oz0, 0, oy1, oz1);
+    pos.push(0, iy0, iz0, 0, oy1, oz1, 0, iy1, iz1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return g;
+}
+
 function createVRLatRing(latDeg: number, rSphere: number, color: number, opacity: number, dashed = false): THREE.Line {
   const latRad = latDeg * DEG2RAD;
   const r = rSphere * Math.cos(latRad);
@@ -250,6 +300,10 @@ export class VRObservatoryController {
   private coronaSprite: THREE.Sprite;
   private earthCarrier: THREE.Group;
   private earthBodyGroup: THREE.Group;
+  private vrNormalGroup: THREE.Group;
+  private vrTiltArc: THREE.Line;
+  private vrTiltWedge: THREE.Mesh;
+  private vrTiltBadge: THREE.Sprite | null = null;
   private earthTiltGroup: THREE.Group;
   private earthSpinGroup: THREE.Group;
   private earthMesh: THREE.Mesh;
@@ -394,10 +448,17 @@ export class VRObservatoryController {
     // Build WebXR controllers & laser pointers
     this.setupXRControllers();
 
-    // Build Environment 1: Room-Scale Space Orrery + Giant Earth
-    this.textures = createEarthTextures();
-    this.earthMat = createEarthShaderMaterial(this.textures.dayMap, this.textures.nightMap, this.textures.specularMap);
+    // Build Environment 1: Room-Scale Space Orrery + Giant Earth (with photorealistic NASA maps)
+    this.textures = createEarthTextures(this.renderer.capabilities.getMaxAnisotropy());
+    this.earthMat = createEarthShaderMaterial(
+      this.textures.dayMap,
+      this.textures.nightMap,
+      this.textures.specularMap,
+      this.textures.normalMap,
+      this.textures.cloudsMap,
+    );
     this.cloudsMat = createCloudsShaderMaterial(this.textures.cloudsMap);
+    this.textures.applyToMaterials(this.earthMat, this.cloudsMat);
     this.atmoMat = createAtmosphereShaderMaterial();
     this.sunMat = createSunShaderMaterial();
 
@@ -434,6 +495,34 @@ export class VRObservatoryController {
     this.earthBodyGroup = new THREE.Group();
     this.earthCarrier.add(this.earthBodyGroup);
 
+    // 0° Vertical Orbital Normal reference line + shaded cyan tilt wedge + live degree badge
+    this.vrNormalGroup = new THREE.Group();
+    const vPerp = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -1.45, 0), new THREE.Vector3(0, 1.72, 0)]),
+      new THREE.LineDashedMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.78, dashSize: 0.09, gapSize: 0.06 }),
+    );
+    vPerp.computeLineDistances();
+    this.vrNormalGroup.add(vPerp);
+
+    this.vrTiltWedge = new THREE.Mesh(
+      new THREE.BufferGeometry(),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.vrNormalGroup.add(this.vrTiltWedge);
+
+    this.vrTiltArc = new THREE.Line(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.96 }),
+    );
+    this.vrNormalGroup.add(this.vrTiltArc);
+    this.earthBodyGroup.add(this.vrNormalGroup);
+
     this.earthTiltGroup = new THREE.Group();
     this.earthBodyGroup.add(this.earthTiltGroup);
 
@@ -445,13 +534,13 @@ export class VRObservatoryController {
     this.earthSpinGroup = new THREE.Group();
     this.earthTiltGroup.add(this.earthSpinGroup);
 
-    this.earthMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0, 64, 64), this.earthMat);
+    this.earthMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0, 112, 84), this.earthMat);
     this.earthSpinGroup.add(this.earthMesh);
 
-    this.cloudsMesh = new THREE.Mesh(new THREE.SphereGeometry(1.013, 48, 48), this.cloudsMat);
+    this.cloudsMesh = new THREE.Mesh(new THREE.SphereGeometry(1.011, 84, 64), this.cloudsMat);
     this.earthSpinGroup.add(this.cloudsMesh);
 
-    const atmoMesh = new THREE.Mesh(new THREE.SphereGeometry(1.065, 48, 48), this.atmoMat);
+    const atmoMesh = new THREE.Mesh(new THREE.SphereGeometry(1.06, 64, 48), this.atmoMat);
     this.earthTiltGroup.add(atmoMesh);
 
     this.observerPinGroup = this.buildVRObserverPin();
@@ -847,6 +936,37 @@ export class VRObservatoryController {
       this.latCirclesGroup.add(createVRLatRing(90 - eps, 1.007, 0x67e8f9, 0.72, true));
       this.latCirclesGroup.add(createVRLatRing(-(90 - eps), 1.007, 0x67e8f9, 0.72, true));
     }
+
+    // Update VR 0° -> obliquityDeg angle arc, shaded sector wedge, and live degree badge
+    const innerR = 1.04;
+    const outerR = 1.46;
+    const steps = 24;
+    const arcPts: THREE.Vector3[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * obliquityDeg * DEG2RAD;
+      arcPts.push(new THREE.Vector3(0, outerR * Math.cos(a), -outerR * Math.sin(a)));
+    }
+    this.vrTiltArc.geometry.dispose();
+    this.vrTiltArc.geometry = new THREE.BufferGeometry().setFromPoints(arcPts);
+
+    this.vrTiltWedge.geometry.dispose();
+    this.vrTiltWedge.geometry =
+      eps > 0.4 ? buildVRTiltWedge(obliquityDeg, innerR, outerR, steps) : new THREE.BufferGeometry();
+
+    if (this.vrTiltBadge) {
+      this.vrNormalGroup.remove(this.vrTiltBadge);
+      this.vrTiltBadge.material.map?.dispose();
+      this.vrTiltBadge.material.dispose();
+      this.vrTiltBadge = null;
+    }
+    if (eps > 0.5) {
+      const badge = makeVRAngleBadge(obliquityDeg);
+      const midA = (obliquityDeg * 0.5) * DEG2RAD;
+      badge.position.set(0, 1.62 * Math.cos(midA), -1.62 * Math.sin(midA));
+      this.vrTiltBadge = badge;
+      this.vrNormalGroup.add(badge);
+    }
+
     this.lastObliquityBuilt = obliquityDeg;
   }
 
@@ -1263,7 +1383,8 @@ export class VRObservatoryController {
     }
 
     this.sunMat.uniforms.uTime.value = elapsed;
-    this.cloudsMesh.rotation.y += dt * 0.012;
+    this.cloudsMesh.rotation.y += dt * 0.008;
+    this.earthMat.uniforms.uCloudOffsetU.value = (this.cloudsMesh.rotation.y / (Math.PI * 2)) % 1;
 
     const orbital = computeOrbitalState(this.sim.dayOfYear, this.sim.utcHours, this.sim.obliquityDeg);
     const local = computeLocalSolarState(orbital, this.sim.latitude, this.sim.longitude);
