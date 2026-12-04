@@ -1045,7 +1045,7 @@ export function App() {
             <div className="vr-preview-badge">
               <Glasses size={15} aria-hidden="true" className="icon-cyan" />
               <span>
-                <strong>VR Room Preview (Desktop)</strong> · Drag to look around · Click &amp; drag directly on the 3D console or Earth
+                <strong>VR Room Preview (Desktop)</strong> · Drag bottom handle to move UI · Click − to minimize · Drag scene to look around
               </span>
             </div>
             <button type="button" className="vr-exit-btn" onClick={closeVR}>

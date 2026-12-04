@@ -106,8 +106,8 @@ export function VRLaunchPopover({
         <div className="vr-tip-row">
           <Sparkles size={13} aria-hidden="true" className="icon-gold" />
           <span>
-            1-Hand Trigger/Grip drag: Pan &amp; rotate · 2-Hand grab: Pinch-scale · A/X: Toggle console · B/Y: Reset
-            view · Sticks: Move &amp; snap-turn
+            Grab bottom handle (or Grip UI): Move window anywhere · Tap −: Minimize to floating pill · Trigger/Grip
+            in space: Pan, rotate &amp; 2-hand scale · A/X: Hide UI · B/Y: Reset
           </span>
         </div>
       </section>

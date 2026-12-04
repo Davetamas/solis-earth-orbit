@@ -194,6 +194,8 @@ interface XRControllerSlot {
   pendingStartQuat: THREE.Quaternion;
   grabbingByGrip: boolean;
   grabbingByTrigger: boolean;
+  pendingDockTap: boolean;
+  pendingDockHit: THREE.Vector3;
   prevWorldPos: THREE.Vector3;
   prevWorldQuat: THREE.Quaternion;
   prevLocalPos: THREE.Vector3;
@@ -267,6 +269,9 @@ export class VRObservatoryController {
   private controllerSlots: XRControllerSlot[] = [];
   private activeControllerIndex = 0;
   private consoleVisible = true;
+  private consoleGrabSlot: XRControllerSlot | null = null;
+  private consoleGrabDistance = 1.0;
+  private consoleGrabLocalAnchor = new THREE.Vector3();
   private prevFaceButtons: Record<string, { primary: boolean; secondary: boolean }> = {};
   private hitDot: THREE.Mesh;
   private raycaster = new THREE.Raycaster();
@@ -277,11 +282,16 @@ export class VRObservatoryController {
   private tempVecD = new THREE.Vector3();
   private tempQuatA = new THREE.Quaternion();
   private tempQuatB = new THREE.Quaternion();
+  private tempEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private snapTurnCooldown = 0;
 
   // Desktop preview pointer state
   private isDesktopPreview = false;
   private desktopDraggingConsole = false;
+  private desktopDraggingWindow = false;
+  private desktopPendingDockTap = false;
+  private desktopWindowDragPlane = new THREE.Plane();
+  private desktopWindowDragAnchorLocal = new THREE.Vector3();
   private pointerDownXY = { x: 0, y: 0 };
 
   private clock = new THREE.Clock();
@@ -366,11 +376,10 @@ export class VRObservatoryController {
       },
       cycleCity: (delta) => this.cyclePresetCity(delta),
       resetView: () => this.resetView(),
+      toggleMinimized: () => this.consoleUI.setMinimized(!this.consoleUI.isMinimized()),
       exitVR: () => this.exit(),
     });
-    this.consoleUI.group.position.set(0, 0.86, -0.94);
-    this.consoleUI.group.scale.setScalar(0.76);
-    this.consoleUI.group.rotation.x = -34 * DEG2RAD;
+    this.resetConsolePose();
     this.viewerRig.add(this.consoleUI.group);
 
     // Laser hit dot (crisp neutral white)
@@ -583,19 +592,22 @@ export class VRObservatoryController {
 
   public startDesktopPreview(): void {
     this.isDesktopPreview = true;
-    this.camera.position.set(0, 1.62, 0.12);
-    this.desktopControls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.camera.position.set(0, 1.88, 0.68);
+
+    const dom = this.renderer.domElement;
+    // Register pointerdown BEFORE OrbitControls so clicking/dragging the 3D console,
+    // Grab Handle, Minimize button, or Dock Pill never initiates an accidental camera orbit.
+    dom.addEventListener('pointerdown', this.onDesktopPointerDown, { capture: true });
+    dom.addEventListener('pointermove', this.onDesktopPointerMove);
+    dom.addEventListener('pointerup', this.onDesktopPointerUp);
+
+    this.desktopControls = new OrbitControls(this.camera, dom);
     this.desktopControls.enableDamping = true;
     this.desktopControls.dampingFactor = 0.08;
-    this.desktopControls.target.set(0, 1.24, -1.7);
+    this.desktopControls.target.set(0, 1.18, -2.45);
     this.desktopControls.minDistance = 0.25;
     this.desktopControls.maxDistance = 12;
     this.desktopControls.update();
-
-    const dom = this.renderer.domElement;
-    dom.addEventListener('pointermove', this.onDesktopPointerMove);
-    dom.addEventListener('pointerdown', this.onDesktopPointerDown);
-    dom.addEventListener('pointerup', this.onDesktopPointerUp);
 
     this.renderer.setAnimationLoop(this.renderFrame);
   }
@@ -626,6 +638,8 @@ export class VRObservatoryController {
         pendingStartQuat: new THREE.Quaternion(),
         grabbingByGrip: false,
         grabbingByTrigger: false,
+        pendingDockTap: false,
+        pendingDockHit: new THREE.Vector3(),
         prevWorldPos: new THREE.Vector3(),
         prevWorldQuat: new THREE.Quaternion(),
         prevLocalPos: new THREE.Vector3(),
@@ -639,8 +653,12 @@ export class VRObservatoryController {
         if (slot.draggingConsole) {
           this.consoleUI.handleSelectEnd();
         }
+        if (this.consoleGrabSlot === slot) {
+          this.endConsoleGrab();
+        }
         slot.draggingConsole = false;
         slot.pendingEarthPick = false;
+        slot.pendingDockTap = false;
         slot.grabbingByGrip = false;
         slot.grabbingByTrigger = false;
         this.snapshotAllGrabbers();
@@ -946,6 +964,15 @@ export class VRObservatoryController {
     this.lastObliquityBuilt = obliquityDeg;
   }
 
+  private resetConsolePose() {
+    this.consoleVisible = true;
+    this.consoleUI.group.visible = true;
+    this.consoleUI.setMinimized(false);
+    this.consoleUI.group.position.set(0, 0.9, -0.98);
+    this.consoleUI.group.scale.setScalar(0.76);
+    this.consoleUI.group.rotation.set(-28 * DEG2RAD, 0, 0, 'YXZ');
+  }
+
   public setVRMode(mode: VREnvironmentMode) {
     this.vrMode = mode;
     this.resetView();
@@ -960,18 +987,19 @@ export class VRObservatoryController {
     } else {
       this.viewerRig.rotation.y = 0;
     }
+    this.resetConsolePose();
     this.applyVRModeLayout();
 
     if (this.desktopControls) {
       if (this.vrMode === 'sky-dome') {
-        this.camera.position.set(0, 1.65, 0.2);
-        this.desktopControls.target.set(0, 1.55, -3.5);
+        this.camera.position.set(0, 1.66, 0.66);
+        this.desktopControls.target.set(0, 1.24, -3.4);
       } else if (this.vrMode === 'giant-earth') {
-        this.camera.position.set(0, 1.58, 0.18);
-        this.desktopControls.target.set(0, 1.48, -2.15);
+        this.camera.position.set(0, 1.78, 0.86);
+        this.desktopControls.target.set(0, 1.44, -2.28);
       } else {
-        this.camera.position.set(0, 2.05, 0.45);
-        this.desktopControls.target.set(0, 1.42, -2.6);
+        this.camera.position.set(0, 1.88, 0.68);
+        this.desktopControls.target.set(0, 1.18, -2.45);
       }
       this.desktopControls.update();
     }
@@ -1074,14 +1102,115 @@ export class VRObservatoryController {
     }
   }
 
+  private startConsoleGrab(slot: XRControllerSlot, worldHitPoint: THREE.Vector3) {
+    this.consoleGrabSlot = slot;
+    this.setRayFromController(slot.controller);
+    this.consoleGrabDistance = THREE.MathUtils.clamp(
+      this.raycaster.ray.origin.distanceTo(worldHitPoint),
+      0.42,
+      2.4,
+    );
+    this.consoleGrabLocalAnchor.copy(worldHitPoint);
+    this.consoleUI.group.worldToLocal(this.consoleGrabLocalAnchor);
+    this.consoleUI.setHandleState(true, true);
+    this.triggerHaptic(slot.inputSource, 0.32, 24);
+  }
+
+  private endConsoleGrab() {
+    this.consoleGrabSlot = null;
+    this.consoleUI.setHandleState(false, false);
+  }
+
+  private orientConsoleTowardViewer(dt: number, instant = false) {
+    const headCam = this.renderer.xr.isPresenting ? this.renderer.xr.getCamera() : this.camera;
+    headCam.getWorldPosition(this.tempVecC);
+    this.viewerRig.worldToLocal(this.tempVecC);
+
+    const toHead = this.tempVecD.subVectors(this.tempVecC, this.consoleUI.group.position);
+    const horizDist = Math.max(0.25, Math.hypot(toHead.x, toHead.z));
+    const yaw = Math.atan2(toHead.x, toHead.z);
+    const rawPitch = -Math.atan2(toHead.y, horizDist);
+    const pitch = THREE.MathUtils.clamp(rawPitch, -42 * DEG2RAD, 24 * DEG2RAD);
+    this.tempEuler.set(pitch, yaw, 0, 'YXZ');
+    this.tempQuatB.setFromEuler(this.tempEuler);
+    if (instant) {
+      this.consoleUI.group.quaternion.copy(this.tempQuatB);
+    } else {
+      const alpha = 1 - Math.exp(-15 * dt);
+      this.consoleUI.group.quaternion.slerp(this.tempQuatB, alpha);
+    }
+  }
+
+  private updateXRConsoleGrab(dt: number) {
+    // Promote a minimized Dock Pill press into 6DoF reposition drag if user moves hand > 2.6cm
+    for (const slot of this.controllerSlots) {
+      if (!slot.pendingDockTap) continue;
+      slot.controller.updateMatrixWorld(true);
+      slot.controller.getWorldPosition(this.tempVecA);
+      if (this.tempVecA.distanceTo(slot.pendingStartPos) > 0.026) {
+        slot.pendingDockTap = false;
+        this.startConsoleGrab(slot, slot.pendingDockHit);
+      }
+    }
+
+    if (!this.consoleGrabSlot) return;
+
+    const slot = this.consoleGrabSlot;
+    // Allow pushing/pulling window depth smoothly with the grabbing hand's thumbstick Y!
+    const gp = slot.inputSource?.gamepad;
+    if (gp && gp.axes.length >= 4) {
+      const stickY = gp.axes[3] ?? 0;
+      if (Math.abs(stickY) > 0.18) {
+        this.consoleGrabDistance = THREE.MathUtils.clamp(this.consoleGrabDistance - stickY * dt * 1.35, 0.42, 2.4);
+      }
+    }
+
+    this.setRayFromController(slot.controller);
+    const targetAnchorWorld = this.tempVecA
+      .copy(this.raycaster.ray.origin)
+      .addScaledVector(this.raycaster.ray.direction, this.consoleGrabDistance);
+
+    const targetAnchorLocal = this.viewerRig.worldToLocal(targetAnchorWorld.clone());
+    const rotatedOffset = this.consoleGrabLocalAnchor
+      .clone()
+      .multiplyScalar(this.consoleUI.group.scale.x)
+      .applyQuaternion(this.consoleUI.group.quaternion);
+    const desiredCenter = targetAnchorLocal.sub(rotatedOffset);
+    desiredCenter.x = THREE.MathUtils.clamp(desiredCenter.x, -2.4, 2.4);
+    desiredCenter.y = THREE.MathUtils.clamp(desiredCenter.y, 0.35, 2.35);
+    desiredCenter.z = THREE.MathUtils.clamp(desiredCenter.z, -2.4, 2.4);
+
+    const smoothAlpha = 1 - Math.exp(-16 * dt);
+    this.consoleUI.group.position.lerp(desiredCenter, smoothAlpha);
+    this.orientConsoleTowardViewer(dt, false);
+  }
+
   private handleControllerSqueezeStart(slot: XRControllerSlot) {
     slot.pendingEarthPick = false;
+    slot.pendingDockTap = false;
+
+    // Squeezing Grip while aiming at the console or its grab bar immediately grabs & repositions the VR UI!
+    if (this.consoleVisible) {
+      this.setRayFromController(slot.controller);
+      const targets = this.consoleUI.isMinimized()
+        ? [this.consoleUI.dockPillMesh]
+        : [this.consoleUI.grabHandleHitMesh, this.consoleUI.hitMesh];
+      const hits = this.raycaster.intersectObjects(targets, false);
+      if (hits.length > 0) {
+        this.startConsoleGrab(slot, hits[0].point);
+        return;
+      }
+    }
+
     slot.grabbingByGrip = true;
     this.snapshotAllGrabbers();
     this.triggerHaptic(slot.inputSource, 0.28, 22);
   }
 
   private handleControllerSqueezeEnd(slot: XRControllerSlot) {
+    if (this.consoleGrabSlot === slot) {
+      this.endConsoleGrab();
+    }
     slot.grabbingByGrip = false;
     this.snapshotAllGrabbers();
   }
@@ -1089,13 +1218,43 @@ export class VRObservatoryController {
   private handleControllerSelectStart(slot: XRControllerSlot) {
     this.setRayFromController(slot.controller);
 
-    // 1) Check spatial VR console first (when visible)
+    // 1) Check spatial VR console & floating window bar first (when visible)
     if (this.consoleVisible) {
-      const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
-      if (uiHits.length > 0 && uiHits[0].uv) {
-        if (this.consoleUI.handleSelectStart(uiHits[0].uv)) {
-          slot.draggingConsole = true;
-          this.triggerHaptic(slot.inputSource, 0.25, 18);
+      if (this.consoleUI.isMinimized()) {
+        const dockHits = this.raycaster.intersectObject(this.consoleUI.dockPillMesh, false);
+        if (dockHits.length > 0) {
+          slot.pendingDockTap = true;
+          slot.pendingDockHit.copy(dockHits[0].point);
+          this.snapshotSlotPose(slot);
+          slot.pendingStartPos.copy(slot.prevWorldPos);
+          return;
+        }
+      } else {
+        // Minimize ("Put Away") circular button beside the grab handle
+        const minHits = this.raycaster.intersectObject(this.consoleUI.minimizeBtnHitMesh, false);
+        if (minHits.length > 0) {
+          this.consoleUI.setMinimized(true);
+          this.triggerHaptic(slot.inputSource, 0.3, 22);
+          return;
+        }
+
+        // Bottom visionOS Grab Handle capsule -> 6DoF reposition window!
+        const handleHits = this.raycaster.intersectObject(this.consoleUI.grabHandleHitMesh, false);
+        if (handleHits.length > 0) {
+          this.startConsoleGrab(slot, handleHits[0].point);
+          return;
+        }
+
+        // Main console surface: click buttons/sliders, or drag empty glass margin to reposition!
+        const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
+        if (uiHits.length > 0 && uiHits[0].uv) {
+          if (this.consoleUI.handleSelectStart(uiHits[0].uv)) {
+            slot.draggingConsole = true;
+            this.triggerHaptic(slot.inputSource, 0.24, 18);
+            return;
+          }
+          // Trigger pressed on non-interactive glass margin -> grab & reposition window naturally!
+          this.startConsoleGrab(slot, uiHits[0].point);
           return;
         }
       }
@@ -1121,6 +1280,16 @@ export class VRObservatoryController {
   }
 
   private handleControllerSelectEnd(slot: XRControllerSlot) {
+    if (this.consoleGrabSlot === slot) {
+      this.endConsoleGrab();
+    }
+
+    if (slot.pendingDockTap) {
+      slot.pendingDockTap = false;
+      this.consoleUI.setMinimized(false);
+      this.triggerHaptic(slot.inputSource, 0.3, 22);
+    }
+
     if (slot.draggingConsole) {
       slot.draggingConsole = false;
       this.consoleUI.handleSelectEnd();
@@ -1168,7 +1337,10 @@ export class VRObservatoryController {
 
     // Update tactile laser color feedback per controller
     for (const slot of this.controllerSlots) {
-      if (this.isSlotGrabbing(slot)) {
+      if (this.consoleGrabSlot === slot) {
+        slot.laserMat.color.setHex(0xf5a623);
+        slot.laserMat.opacity = 0.95;
+      } else if (this.isSlotGrabbing(slot)) {
         slot.laserMat.color.setHex(grabbers.length >= 2 ? 0x4ade80 : 0xf5a623);
         slot.laserMat.opacity = 0.92;
       } else {
@@ -1277,22 +1449,60 @@ export class VRObservatoryController {
     const session = this.renderer.xr.getSession();
     if (!session) return;
 
-    // 1) Process 1-hand & 2-hand grab-to-pan / rotate / scale first
+    // 1) Process 6DoF Console Repositioning + 1-hand / 2-hand world grab
+    this.updateXRConsoleGrab(dt);
     this.updateXRGrabbing();
-    const anyGrabbing = this.controllerSlots.some((s) => this.isSlotGrabbing(s));
+    const anyGrabbing = this.consoleGrabSlot !== null || this.controllerSlots.some((s) => this.isSlotGrabbing(s));
 
-    // 2) Laser hover feedback on spatial console & Earth (paused while actively grabbing world)
+    // 2) Laser hover feedback on spatial console, grab handle, minimize pill, dock pill & Earth
     const activeSlot =
       this.controllerSlots.find((s) => s.draggingConsole) ?? this.controllerSlots[this.activeControllerIndex];
     if (activeSlot && !anyGrabbing) {
       this.setRayFromController(activeSlot.controller);
-      const uiHits = this.consoleVisible ? this.raycaster.intersectObject(this.consoleUI.hitMesh, false) : [];
-      if (uiHits.length > 0 && uiHits[0].uv) {
-        this.consoleUI.handleHover(uiHits[0].uv);
-        this.hitDot.position.copy(uiHits[0].point);
-        this.hitDot.visible = true;
-      } else {
-        this.consoleUI.handleHover(null);
+      let hitHandled = false;
+
+      if (this.consoleVisible) {
+        if (this.consoleUI.isMinimized()) {
+          const dockHits = this.raycaster.intersectObject(this.consoleUI.dockPillMesh, false);
+          if (dockHits.length > 0) {
+            this.consoleUI.setDockHover(true);
+            this.hitDot.position.copy(dockHits[0].point);
+            this.hitDot.visible = true;
+            hitHandled = true;
+          } else {
+            this.consoleUI.setDockHover(false);
+          }
+        } else {
+          const minHits = this.raycaster.intersectObject(this.consoleUI.minimizeBtnHitMesh, false);
+          const handleHits = this.raycaster.intersectObject(this.consoleUI.grabHandleHitMesh, false);
+          this.consoleUI.setMinimizeHover(minHits.length > 0);
+          this.consoleUI.setHandleState(handleHits.length > 0, false);
+
+          if (minHits.length > 0) {
+            this.consoleUI.handleHover(null);
+            this.hitDot.position.copy(minHits[0].point);
+            this.hitDot.visible = true;
+            hitHandled = true;
+          } else if (handleHits.length > 0) {
+            this.consoleUI.handleHover(null);
+            this.hitDot.position.copy(handleHits[0].point);
+            this.hitDot.visible = true;
+            hitHandled = true;
+          } else {
+            const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
+            if (uiHits.length > 0 && uiHits[0].uv) {
+              this.consoleUI.handleHover(uiHits[0].uv);
+              this.hitDot.position.copy(uiHits[0].point);
+              this.hitDot.visible = true;
+              hitHandled = true;
+            } else {
+              this.consoleUI.handleHover(null);
+            }
+          }
+        }
+      }
+
+      if (!hitHandled) {
         if (this.vrMode !== 'sky-dome') {
           const eHits = this.raycaster.intersectObject(this.earthMesh, false);
           if (eHits.length > 0) {
@@ -1307,6 +1517,11 @@ export class VRObservatoryController {
       }
     } else {
       this.hitDot.visible = false;
+      if (this.consoleGrabSlot === null) {
+        this.consoleUI.setMinimizeHover(false);
+        this.consoleUI.setHandleState(false, false);
+        this.consoleUI.setDockHover(false);
+      }
     }
 
     // 3) Thumbsticks (move, snap-turn, scale) + Quest A/X (toggle console) & B/Y (reset view)
@@ -1315,6 +1530,11 @@ export class VRObservatoryController {
       const gp = source.gamepad;
       if (!gp) continue;
 
+      // Skip world locomotion/scaling on the specific hand currently adjusting console grab depth!
+      if (this.consoleGrabSlot && this.consoleGrabSlot.inputSource === source) {
+        continue;
+      }
+
       // Face buttons: xr-standard buttons[4] = A/X (toggle 3D console), buttons[5] = B/Y (reset view)
       const handKey = source.handedness || 'none';
       const prev = this.prevFaceButtons[handKey] ?? { primary: false, secondary: false };
@@ -1322,11 +1542,17 @@ export class VRObservatoryController {
       const secondaryDown = Boolean(gp.buttons[5]?.pressed);
 
       if (primaryDown && !prev.primary) {
-        this.consoleVisible = !this.consoleVisible;
-        this.consoleUI.group.visible = this.consoleVisible;
-        if (!this.consoleVisible) {
-          this.consoleUI.handleSelectEnd();
-          for (const s of this.controllerSlots) s.draggingConsole = false;
+        if (this.consoleVisible && this.consoleUI.isMinimized()) {
+          // Clicking A/X when minimized re-opens full UI immediately
+          this.consoleUI.setMinimized(false);
+        } else {
+          this.consoleVisible = !this.consoleVisible;
+          this.consoleUI.group.visible = this.consoleVisible;
+          if (!this.consoleVisible) {
+            this.consoleUI.handleSelectEnd();
+            this.endConsoleGrab();
+            for (const s of this.controllerSlots) s.draggingConsole = false;
+          }
         }
         this.triggerHaptic(source, 0.3, 25);
       }
@@ -1366,7 +1592,7 @@ export class VRObservatoryController {
     }
   }
 
-  // Desktop VR Preview pointer interaction on the exact same 3D Console & Earth globe
+  // Desktop VR Preview pointer interaction on the exact same visionOS 3D Console, Grab Handle, Dock Pill & Earth globe
   private setRayFromMouse(e: PointerEvent) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -1374,14 +1600,90 @@ export class VRObservatoryController {
     this.raycaster.setFromCamera(new THREE.Vector2(x, y), this.camera);
   }
 
+  private startDesktopWindowDrag(worldHit: THREE.Vector3) {
+    this.desktopDraggingWindow = true;
+    this.consoleUI.setHandleState(true, true);
+    if (this.desktopControls) this.desktopControls.enabled = false;
+    const camNormal = new THREE.Vector3();
+    this.camera.getWorldDirection(camNormal).negate();
+    this.desktopWindowDragPlane.setFromNormalAndCoplanarPoint(camNormal, worldHit);
+    this.desktopWindowDragAnchorLocal.copy(worldHit);
+    this.consoleUI.group.worldToLocal(this.desktopWindowDragAnchorLocal);
+    this.renderer.domElement.style.cursor = 'grabbing';
+  }
+
   private onDesktopPointerMove = (e: PointerEvent) => {
     this.setRayFromMouse(e);
-    const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
-    if (uiHits.length > 0 && uiHits[0].uv) {
-      const overCtrl = this.consoleUI.handleHover(uiHits[0].uv);
-      this.renderer.domElement.style.cursor = overCtrl ? 'pointer' : 'default';
+
+    // Promote a Dock Pill drag into repositioning if pointer moved > 6px
+    if (this.desktopPendingDockTap) {
+      const moved = Math.hypot(e.clientX - this.pointerDownXY.x, e.clientY - this.pointerDownXY.y);
+      if (moved > 6) {
+        this.desktopPendingDockTap = false;
+        const dockHits = this.raycaster.intersectObject(this.consoleUI.dockPillMesh, false);
+        const anchorPt =
+          dockHits.length > 0
+            ? dockHits[0].point
+            : this.consoleUI.dockPillMesh.getWorldPosition(new THREE.Vector3());
+        this.startDesktopWindowDrag(anchorPt);
+      }
       return;
     }
+
+    // Active Desktop 3D Window Repositioning
+    if (this.desktopDraggingWindow) {
+      const hitPt = new THREE.Vector3();
+      if (this.raycaster.ray.intersectPlane(this.desktopWindowDragPlane, hitPt)) {
+        const localHit = this.viewerRig.worldToLocal(hitPt.clone());
+        const rotatedOffset = this.desktopWindowDragAnchorLocal
+          .clone()
+          .multiplyScalar(this.consoleUI.group.scale.x)
+          .applyQuaternion(this.consoleUI.group.quaternion);
+        const desired = localHit.sub(rotatedOffset);
+        desired.x = THREE.MathUtils.clamp(desired.x, -2.2, 2.2);
+        desired.y = THREE.MathUtils.clamp(desired.y, 0.4, 2.3);
+        desired.z = THREE.MathUtils.clamp(desired.z, -2.2, 1.5);
+        this.consoleUI.group.position.copy(desired);
+        this.orientConsoleTowardViewer(0.016, true);
+      }
+      return;
+    }
+
+    if (this.consoleVisible) {
+      if (this.consoleUI.isMinimized()) {
+        const dockHits = this.raycaster.intersectObject(this.consoleUI.dockPillMesh, false);
+        const hit = dockHits.length > 0;
+        this.consoleUI.setDockHover(hit);
+        if (hit) {
+          this.renderer.domElement.style.cursor = 'pointer';
+          return;
+        }
+      } else {
+        const minHits = this.raycaster.intersectObject(this.consoleUI.minimizeBtnHitMesh, false);
+        const handleHits = this.raycaster.intersectObject(this.consoleUI.grabHandleHitMesh, false);
+        this.consoleUI.setMinimizeHover(minHits.length > 0);
+        this.consoleUI.setHandleState(handleHits.length > 0, false);
+
+        if (minHits.length > 0) {
+          this.consoleUI.handleHover(null);
+          this.renderer.domElement.style.cursor = 'pointer';
+          return;
+        }
+        if (handleHits.length > 0) {
+          this.consoleUI.handleHover(null);
+          this.renderer.domElement.style.cursor = 'grab';
+          return;
+        }
+
+        const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
+        if (uiHits.length > 0 && uiHits[0].uv) {
+          const overCtrl = this.consoleUI.handleHover(uiHits[0].uv);
+          this.renderer.domElement.style.cursor = overCtrl ? 'pointer' : 'grab';
+          return;
+        }
+      }
+    }
+
     this.consoleUI.handleHover(null);
     if (this.vrMode !== 'sky-dome') {
       const eHits = this.raycaster.intersectObject(this.earthMesh, false);
@@ -1394,16 +1696,61 @@ export class VRObservatoryController {
   private onDesktopPointerDown = (e: PointerEvent) => {
     this.pointerDownXY = { x: e.clientX, y: e.clientY };
     this.setRayFromMouse(e);
-    const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
-    if (uiHits.length > 0 && uiHits[0].uv) {
-      if (this.consoleUI.handleSelectStart(uiHits[0].uv)) {
-        this.desktopDraggingConsole = true;
-        if (this.desktopControls) this.desktopControls.enabled = false;
+
+    if (this.consoleVisible) {
+      if (this.consoleUI.isMinimized()) {
+        const dockHits = this.raycaster.intersectObject(this.consoleUI.dockPillMesh, false);
+        if (dockHits.length > 0) {
+          e.stopImmediatePropagation();
+          this.desktopPendingDockTap = true;
+          if (this.desktopControls) this.desktopControls.enabled = false;
+          return;
+        }
+      } else {
+        const minHits = this.raycaster.intersectObject(this.consoleUI.minimizeBtnHitMesh, false);
+        if (minHits.length > 0) {
+          e.stopImmediatePropagation();
+          this.consoleUI.setMinimized(true);
+          return;
+        }
+
+        const handleHits = this.raycaster.intersectObject(this.consoleUI.grabHandleHitMesh, false);
+        if (handleHits.length > 0) {
+          e.stopImmediatePropagation();
+          this.startDesktopWindowDrag(handleHits[0].point);
+          return;
+        }
+
+        const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
+        if (uiHits.length > 0 && uiHits[0].uv) {
+          e.stopImmediatePropagation();
+          if (this.consoleUI.handleSelectStart(uiHits[0].uv)) {
+            this.desktopDraggingConsole = true;
+            if (this.desktopControls) this.desktopControls.enabled = false;
+            return;
+          }
+          // Clicking dead margin on the glass panel lets you drag-reposition it too!
+          this.startDesktopWindowDrag(uiHits[0].point);
+          return;
+        }
       }
     }
   };
 
   private onDesktopPointerUp = (e: PointerEvent) => {
+    if (this.desktopPendingDockTap) {
+      this.desktopPendingDockTap = false;
+      this.consoleUI.setMinimized(false);
+      if (this.desktopControls) this.desktopControls.enabled = true;
+      return;
+    }
+    if (this.desktopDraggingWindow) {
+      this.desktopDraggingWindow = false;
+      this.consoleUI.setHandleState(false, false);
+      if (this.desktopControls) this.desktopControls.enabled = true;
+      this.renderer.domElement.style.cursor = 'grab';
+      return;
+    }
     if (this.desktopDraggingConsole) {
       this.consoleUI.handleSelectEnd();
       this.desktopDraggingConsole = false;
@@ -1676,7 +2023,7 @@ export class VRObservatoryController {
     }
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointermove', this.onDesktopPointerMove);
-    dom.removeEventListener('pointerdown', this.onDesktopPointerDown);
+    dom.removeEventListener('pointerdown', this.onDesktopPointerDown, { capture: true });
     dom.removeEventListener('pointerup', this.onDesktopPointerUp);
     this.desktopControls?.dispose();
     this.consoleUI.dispose();
