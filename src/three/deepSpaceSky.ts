@@ -346,20 +346,20 @@ function createCelestialBackdropMaterial(): THREE.ShaderMaterial {
         float riftWeight = mix(0.32, 0.92, smoothstep(-0.25, 0.55, gx + gy * 0.35));
         float dustAbsorption = clamp(riftBand * riftFiligree * riftWeight * 0.86, 0.0, 0.86);
 
-        // Restrained photorealistic astrophotography Milky Way palette
-        vec3 outerArmCol = vec3(0.055, 0.070, 0.105);
-        vec3 innerCloudCol = vec3(0.115, 0.112, 0.125);
-        vec3 sagCoreCol = vec3(0.22, 0.175, 0.135);
-        vec3 faintNebulaCol = vec3(0.14, 0.085, 0.095);
+        // Restrained, serene ISS-cupola Milky Way palette (velvet-dark so Sun & Earth command focus)
+        vec3 outerArmCol = vec3(0.032, 0.042, 0.066);
+        vec3 innerCloudCol = vec3(0.068, 0.068, 0.078);
+        vec3 sagCoreCol = vec3(0.135, 0.106, 0.082);
+        vec3 faintNebulaCol = vec3(0.085, 0.052, 0.058);
 
         vec3 milkyWay =
           mix(outerArmCol, innerCloudCol, towardCore) * diskBand * armVariation +
-          sagCoreCol * coreBulge * (0.55 + 0.65 * cloudHi) * 0.95 +
-          vec3(0.26, 0.21, 0.15) * coreHot * 0.52;
+          sagCoreCol * coreBulge * (0.52 + 0.60 * cloudHi) * 0.85 +
+          vec3(0.16, 0.125, 0.09) * coreHot * 0.44;
 
         // Subtle warm star-forming knots along the inner spiral arms (Carina / Lagoon / Cygnus)
         float nebulaKnot = smoothstep(0.64, 0.86, cloudHi) * diskBand * pow(towardCore, 1.4);
-        milkyWay += faintNebulaCol * nebulaKnot * 0.32;
+        milkyWay += faintNebulaCol * nebulaKnot * 0.24;
 
         // Carve realistic dark dust lanes through the glowing river of stars
         milkyWay *= (1.0 - dustAbsorption);
@@ -368,21 +368,21 @@ function createCelestialBackdropMaterial(): THREE.ShaderMaterial {
         // 3) Deep-sky landmarks: Large & Small Magellanic Clouds + Andromeda Galaxy (M31)
         float lmcDot = max(dot(dir, uLmcDir), 0.0);
         float lmcGlow = pow(lmcDot, 260.0) * (0.55 + 0.65 * cloudHi);
-        col += vec3(0.095, 0.105, 0.135) * lmcGlow;
+        col += vec3(0.055, 0.062, 0.082) * lmcGlow;
 
         float smcDot = max(dot(dir, uSmcDir), 0.0);
         float smcGlow = pow(smcDot, 520.0) * (0.55 + 0.6 * cloudHi);
-        col += vec3(0.08, 0.09, 0.12) * smcGlow;
+        col += vec3(0.048, 0.054, 0.072) * smcGlow;
 
         float m31Dot = max(dot(dir, uM31Dir), 0.0);
-        float m31Glow = pow(m31Dot, 1400.0) * 0.5 + pow(m31Dot, 7000.0) * 0.9;
-        col += vec3(0.22, 0.20, 0.17) * m31Glow;
+        float m31Glow = pow(m31Dot, 1400.0) * 0.32 + pow(m31Dot, 7000.0) * 0.55;
+        col += vec3(0.16, 0.145, 0.125) * m31Glow;
 
-        // 4) Infinite-resolution pinpoint micro-stardust embedded directly in the Milky Way clouds!
-        float dustMask = (0.16 + 0.84 * diskBand) * (1.0 - dustAbsorption * 0.78);
+        // 4) Whisper-subtle pinpoint micro-stardust embedded in the Milky Way clouds
+        float dustMask = (0.08 + 0.92 * diskBand) * (1.0 - dustAbsorption * 0.82);
         vec3 fineStars =
-          microStarDust(dir, 140.0, 0.955) * 0.55 +
-          microStarDust(normalize(dir + vec3(0.37, 0.71, -0.29)), 230.0, 0.968) * 0.38;
+          microStarDust(dir, 145.0, 0.968) * 0.22 +
+          microStarDust(normalize(dir + vec3(0.37, 0.71, -0.29)), 235.0, 0.978) * 0.14;
         col += fineStars * dustMask;
 
         gl_FragColor = vec4(col, 1.0);
@@ -424,11 +424,11 @@ function createPhotorealisticStarPoints(radius: number, fieldCount: number): {
     colors[idx * 3 + 1] = g;
     colors[idx * 3 + 2] = b;
 
-    // Map real visual magnitude (-1.46 .. 5.1) -> crisp bounding quad size & peak brilliance
+    // Map real visual magnitude (-1.46 .. 5.1) -> refined, understated pinpoint brilliance
     const normBright = Math.max(0, Math.min(1, (4.8 - mag) / 6.26));
-    sizes[idx] = 5.4 + Math.pow(normBright, 1.5) * 15.5;
-    brightnesses[idx] = 0.85 + Math.pow(normBright, 1.05) * 1.25;
-    heroes[idx] = mag < 1.55 ? Math.max(0.28, Math.min(1.0, (1.65 - mag) / 2.6)) : 0.0;
+    sizes[idx] = 4.2 + Math.pow(normBright, 1.6) * 11.0;
+    brightnesses[idx] = 0.42 + Math.pow(normBright, 1.25) * 0.62;
+    heroes[idx] = mag < 1.1 ? Math.max(0.18, Math.min(0.85, (1.25 - mag) / 2.6)) : 0.0;
     phases[idx] = rng() * Math.PI * 2;
     idx++;
   }
@@ -490,12 +490,12 @@ function createPhotorealisticStarPoints(radius: number, fieldCount: number): {
     colors[idx * 3 + 1] = g;
     colors[idx * 3 + 2] = b;
 
-    // Steep realistic power-law luminosity distribution: many crisp faint pinpoints, rare bright stars!
-    const p = Math.pow(rng(), 3.6); // Heavily weighted near 0 (faint pinpricks), rare spikes near 1
-    const baseSize = inGalacticPlane ? 2.4 : 2.65;
-    sizes[idx] = baseSize + p * 8.2;
-    brightnesses[idx] = 0.24 + Math.pow(p, 0.68) * 1.02;
-    heroes[idx] = p > 0.80 ? (p - 0.80) * 1.65 : 0.0;
+    // Steep realistic power-law luminosity distribution: calm, delicate background pinpoints!
+    const p = Math.pow(rng(), 4.6); // Heavily weighted near 0 (whisper-faint stars), rare brighter gems
+    const baseSize = inGalacticPlane ? 1.85 : 2.0;
+    sizes[idx] = baseSize + p * 6.0;
+    brightnesses[idx] = 0.085 + Math.pow(p, 0.78) * 0.56;
+    heroes[idx] = p > 0.88 ? (p - 0.88) * 1.1 : 0.0;
     phases[idx] = rng() * Math.PI * 2;
     idx++;
   }
@@ -554,24 +554,24 @@ function createPhotorealisticStarPoints(radius: number, fieldCount: number): {
         float r = length(p) * 2.0;
         if (r > 1.0) discard;
 
-        // Analytic Airy-disc optical point-spread function:
-        // 1) Razor-sharp pinpoint stellar core (inner ~20% of quad)
-        float core = exp(-r * r * 28.0);
-        // 2) Soft exponential spectral micro-corona
-        float halo = exp(-r * 5.0) * 0.34;
-        // 3) Subtle 4-point optical glint exclusively on brightest 1st-magnitude hero stars
+        // Analytic Airy-disc optical point-spread function (delicate, serene, never noisy):
+        // 1) Razor-sharp pinpoint stellar core (inner ~16% of quad)
+        float core = exp(-r * r * 38.0);
+        // 2) Whisper-soft exponential spectral micro-corona
+        float halo = exp(-r * 6.0) * 0.19;
+        // 3) Subtle 4-point optical glint exclusively on top ~20 brightest 1st-magnitude hero stars
         float glint = 0.0;
         if (vHero > 0.05) {
-          float ax = exp(-abs(p.x) * 30.0) * exp(-abs(p.y) * 5.0);
-          float ay = exp(-abs(p.y) * 30.0) * exp(-abs(p.x) * 5.0);
-          glint = (ax + ay) * 0.28 * vHero;
+          float ax = exp(-abs(p.x) * 34.0) * exp(-abs(p.y) * 5.6);
+          float ay = exp(-abs(p.y) * 34.0) * exp(-abs(p.x) * 5.6);
+          glint = (ax + ay) * 0.15 * vHero;
         }
 
-        float edgeFade = 1.0 - smoothstep(0.70, 1.0, r);
-        float intensity = (core * 1.38 + halo + glint) * edgeFade * vBrightness;
+        float edgeFade = 1.0 - smoothstep(0.68, 1.0, r);
+        float intensity = (core * 1.05 + halo + glint) * edgeFade * vBrightness;
 
-        // Blinding white-hot center blending smoothly into authentic blackbody star color
-        vec3 col = mix(vColor, vec3(1.0), clamp(core * 0.82, 0.0, 1.0));
+        // Crisp white-ivory center blending gently into authentic blackbody star color
+        vec3 col = mix(vColor, vec3(1.0), clamp(core * 0.78, 0.0, 1.0));
         gl_FragColor = vec4(col * intensity, clamp(intensity, 0.0, 1.0));
       }
     `,
@@ -588,7 +588,7 @@ function createPhotorealisticStarPoints(radius: number, fieldCount: number): {
  *   Magellanic Clouds, M31 Andromeda, and infinite-resolution micro-stardust
  * - 14,000+ power-law spectral stars + real J2000 constellations aligned with Polaris
  */
-export function createDeepSpaceSky(radius = 165, fieldStarCount = 13500): DeepSpaceSkyRig {
+export function createDeepSpaceSky(radius = 165, fieldStarCount = 9200): DeepSpaceSkyRig {
   const group = new THREE.Group();
 
   const domeGeom = new THREE.SphereGeometry(radius * 1.06, 64, 48);

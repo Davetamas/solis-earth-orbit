@@ -487,7 +487,7 @@ export const UI_TEXT = {
     noShadow: 'No shadow',
     pointsTo: 'Points',
     vrPreviewBadgeTitle: 'VR Room Preview (Desktop)',
-    vrPreviewBadgeRest: 'Drag bottom handle to move UI · Click − to minimize · Drag scene to look around',
+    vrPreviewBadgeRest: 'Drag Earth to pull it along orbit · Drag bottom bar to move UI · Click − to minimize',
     exitVRPreview: 'Exit VR Preview',
 
     // TimeDeck
@@ -635,7 +635,7 @@ export const UI_TEXT = {
     copy: 'Copy',
     copied: 'Copied',
     vrControlsTip:
-      'Grab bottom handle (or Grip UI): Move window anywhere · Tap −: Minimize to floating pill · Trigger/Grip in space: Pan, rotate & 2-hand scale · A/X: Hide UI · B/Y: Reset',
+      'Trigger/Grip on Earth: Pull Earth around its orbit · Bottom handle (or Grip UI): Move window · Tap −: Minimize · Trigger/Grip in space: Pan, rotate & 2-hand scale · A/X: Hide UI · B/Y: Reset',
 
     // VR Spatial 3D Console
     vrTabOrrery: 'Orbit Orrery',
@@ -656,7 +656,7 @@ export const UI_TEXT = {
     vrLocalTime: 'Local Time',
     vrAxialTilt: 'Axial Tilt (Obliquity)',
     vrFooterHint:
-      'Drag handle below to move window  ·  Click − to minimize  ·  Grip/Trigger in space: Pan, Rotate & 2-Hand Scale  ·  A/X: Hide UI',
+      'Grab Earth: Pull along orbit  ·  Bottom bar: Move UI  ·  −: Minimize  ·  Grip space: Pan, Rotate & 2-Hand Scale  ·  A/X: Hide UI',
     vrDragToMove: 'DRAG TO MOVE',
     vrMovingWindow: 'MOVING WINDOW',
     vrOpenUI: 'Open UI',
@@ -729,7 +729,7 @@ export const UI_TEXT = {
     noShadow: 'Nincs árnyék',
     pointsTo: 'Iránya:',
     vrPreviewBadgeTitle: 'VR szoba előnézet (Asztali)',
-    vrPreviewBadgeRest: 'Húzd az alsó fogantyút a panel mozgatásához · − gomb: kis méret · Húzd a teret a körbenézéshez',
+    vrPreviewBadgeRest: 'Húzd a Földet a pályáján · Alsó fogantyú: panel mozgatása · −: kis méret',
     exitVRPreview: 'Kilépés a VR-ből',
 
     // TimeDeck
@@ -877,7 +877,7 @@ export const UI_TEXT = {
     copy: 'Másolás',
     copied: 'Másolva',
     vrControlsTip:
-      'Alsó fogantyú (vagy Grip a panelen): Ablak mozgatása bárhová · − gomb: Kis méret · Trigger/Grip a térben: Forgatás, mozgatás, 2 kezes nagyítás · A/X: UI elrejtése · B/Y: Alaphelyzet',
+      'Trigger/Grip a Földön: Föld húzása a pályáján · Alsó fogantyú (vagy Grip a panelen): Ablak mozgatása · −: Kis méret · Trigger/Grip a térben: Forgatás, mozgatás, 2 kezes nagyítás · A/X: UI elrejtése · B/Y: Alaphelyzet',
 
     // VR Spatial 3D Console
     vrTabOrrery: 'Naprendszer',
@@ -898,7 +898,7 @@ export const UI_TEXT = {
     vrLocalTime: 'Helyi idő',
     vrAxialTilt: 'Tengelyferdeség (Dőlésszög)',
     vrFooterHint:
-      'Húzd az alsó fogantyút az ablak mozgatásához  ·  −: Kis méret  ·  Grip/Trigger a térben: Mozgatás és 2 kezes nagyítás  ·  A/X: UI elrejtése',
+      'Fogd meg a Földet: Húzd a pályáján  ·  Alsó fogantyú: Ablak mozgatása  ·  −: Kis méret  ·  Grip a térben: Mozgatás és 2 kezes nagyítás',
     vrDragToMove: 'HÚZD A MOZGATÁSHOZ',
     vrMovingWindow: 'ABLAK MOZGATÁSA',
     vrOpenUI: 'UI megnyitása',

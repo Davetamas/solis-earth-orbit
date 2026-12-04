@@ -420,7 +420,7 @@ export class SpaceSceneController {
   }
 
   private buildStarfield() {
-    this.deepSpaceSky = createDeepSpaceSky(240, 12000);
+    this.deepSpaceSky = createDeepSpaceSky(240, 8200);
     this.scene.add(this.deepSpaceSky.group);
   }
 

@@ -241,6 +241,9 @@ export class VRObservatoryController {
   private earthTiltGroup: THREE.Group;
   private earthSpinGroup: THREE.Group;
   private earthMesh: THREE.Mesh;
+  private earthOrbitHitMesh: THREE.Mesh;
+  private earthOrbitGrabHalo: THREE.Mesh;
+  private earthOrbitGrabHaloMat: THREE.MeshBasicMaterial;
   private cloudsMesh: THREE.Mesh;
   private latCirclesGroup: THREE.Group;
   private sunRaysGroup: THREE.Group;
@@ -276,6 +279,11 @@ export class VRObservatoryController {
   private consoleGrabSlot: XRControllerSlot | null = null;
   private consoleGrabDistance = 1.0;
   private consoleGrabLocalAnchor = new THREE.Vector3();
+  private earthOrbitDragSlot: XRControllerSlot | null = null;
+  private earthOrbitDirectHand = false;
+  private earthOrbitGrabDist = 2.0;
+  private earthOrbitAngleOffsetRad = 0;
+  private earthOrbitLastQuadrant = -1;
   private prevFaceButtons: Record<string, { primary: boolean; secondary: boolean }> = {};
   private hitDot: THREE.Mesh;
   private raycaster = new THREE.Raycaster();
@@ -293,6 +301,7 @@ export class VRObservatoryController {
   private isDesktopPreview = false;
   private desktopDraggingConsole = false;
   private desktopDraggingWindow = false;
+  private desktopDraggingEarthOrbit = false;
   private desktopPendingDockTap = false;
   private desktopWindowDragPlane = new THREE.Plane();
   private desktopWindowDragAnchorLocal = new THREE.Vector3();
@@ -486,6 +495,27 @@ export class VRObservatoryController {
     this.earthMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0, 112, 84), this.earthMat);
     this.earthSpinGroup.add(this.earthMesh);
 
+    // Generous invisible grab sphere + crisp orbital-plane hover/drag ring around Earth in Orrery mode
+    this.earthOrbitHitMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1.68, 16, 16),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    this.earthBodyGroup.add(this.earthOrbitHitMesh);
+
+    this.earthOrbitGrabHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xf5f5f7,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+    });
+    this.earthOrbitGrabHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(1.38, 0.032, 12, 64),
+      this.earthOrbitGrabHaloMat,
+    );
+    this.earthOrbitGrabHalo.rotation.x = Math.PI / 2;
+    this.earthOrbitGrabHalo.visible = false;
+    this.earthBodyGroup.add(this.earthOrbitGrabHalo);
+
     this.cloudsMesh = new THREE.Mesh(new THREE.SphereGeometry(1.011, 84, 64), this.cloudsMat);
     this.earthSpinGroup.add(this.cloudsMesh);
 
@@ -660,6 +690,9 @@ export class VRObservatoryController {
         if (this.consoleGrabSlot === slot) {
           this.endConsoleGrab();
         }
+        if (this.earthOrbitDragSlot === slot) {
+          this.endXREarthOrbitDrag();
+        }
         slot.draggingConsole = false;
         slot.pendingEarthPick = false;
         slot.pendingDockTap = false;
@@ -694,7 +727,7 @@ export class VRObservatoryController {
   }
 
   private buildSpaceStarfield() {
-    this.deepSpaceSky = createDeepSpaceSky(165, 13500);
+    this.deepSpaceSky = createDeepSpaceSky(165, 9200);
     this.spaceGroup.add(this.deepSpaceSky.group);
   }
 
@@ -950,6 +983,9 @@ export class VRObservatoryController {
   }
 
   public setVRMode(mode: VREnvironmentMode) {
+    this.endXREarthOrbitDrag();
+    this.desktopDraggingEarthOrbit = false;
+    this.setEarthOrbitHaloState(false, false);
     this.vrMode = mode;
     this.resetView();
   }
@@ -1165,6 +1201,173 @@ export class VRObservatoryController {
     this.orientConsoleTowardViewer(dt, false);
   }
 
+  private setEarthOrbitHaloState(hovered: boolean, dragging: boolean) {
+    if (this.vrMode !== 'orrery') {
+      this.earthOrbitGrabHalo.visible = false;
+      return;
+    }
+    if (!hovered && !dragging) {
+      this.earthOrbitGrabHalo.visible = false;
+      this.earthOrbitGrabHaloMat.opacity = 0;
+      return;
+    }
+    this.earthOrbitGrabHalo.visible = true;
+    this.earthOrbitGrabHaloMat.color.setHex(dragging ? 0xf5a623 : 0xf5f5f7);
+    this.earthOrbitGrabHaloMat.opacity = dragging ? 0.92 : 0.56;
+  }
+
+  /**
+   * Solve exact dayOfYear (1..365) whose real elliptical solar longitude matches targetLambdaDeg (< 0.002° error).
+   */
+  private solveDayOfYearForLambda(targetLambdaDeg: number): number {
+    const target = ((targetLambdaDeg % 360) + 360) % 360;
+    let doy = MARCH_EQUINOX_DOY + (target / 360) * DAYS_IN_YEAR;
+    doy = ((((doy - 1) % DAYS_IN_YEAR) + DAYS_IN_YEAR) % DAYS_IN_YEAR) + 1;
+
+    for (let i = 0; i < 4; i++) {
+      const orb = computeOrbitalState(doy, this.sim.utcHours, this.sim.obliquityDeg);
+      let err = target - orb.solarLongitudeDeg;
+      while (err > 180) err -= 360;
+      while (err < -180) err += 360;
+      if (Math.abs(err) < 0.002) break;
+      doy += err / 0.9856;
+      doy = ((((doy - 1) % DAYS_IN_YEAR) + DAYS_IN_YEAR) % DAYS_IN_YEAR) + 1;
+    }
+    return doy;
+  }
+
+  /**
+   * Project either a physical VR hand or a laser/mouse ray onto orreryRoot's 3D ecliptic plane (even when tilted!)
+   * and return the corresponding heliocentric orbital longitude λ in radians.
+   */
+  private computeOrbitLambdaRadFromRay(
+    ray: THREE.Ray,
+    fallbackDist: number,
+    directWorldPoint?: THREE.Vector3,
+  ): number | null {
+    this.orreryRoot.updateMatrixWorld(true);
+    let worldPt: THREE.Vector3 | null = null;
+
+    if (directWorldPoint) {
+      worldPt = directWorldPoint;
+    } else {
+      const planeOrigin = this.orreryRoot.getWorldPosition(this.tempVecC);
+      const planeNormal = this.tempVecD
+        .set(0, 1, 0)
+        .applyQuaternion(this.orreryRoot.getWorldQuaternion(this.tempQuatB))
+        .normalize();
+      const denom = ray.direction.dot(planeNormal);
+      if (Math.abs(denom) > 0.14) {
+        const t = planeOrigin.clone().sub(ray.origin).dot(planeNormal) / denom;
+        if (t > 0.08 && t < 18.0) {
+          worldPt = this.tempVecA.copy(ray.origin).addScaledVector(ray.direction, t);
+        }
+      }
+      if (!worldPt) {
+        worldPt = this.tempVecA.copy(ray.origin).addScaledVector(ray.direction, fallbackDist);
+      }
+    }
+
+    const localPt = this.orreryRoot.worldToLocal(worldPt.clone());
+    if (Math.hypot(localPt.x, localPt.z) < 0.08) return null;
+    // Exact inverse of engine.ts: x = -r*cos(λ), z = +r*sin(λ) -> λ = atan2(z, -x)
+    return Math.atan2(localPt.z, -localPt.x);
+  }
+
+  private applyEarthOrbitDragFromRay(
+    ray: THREE.Ray,
+    fallbackDist: number,
+    directWorldPoint?: THREE.Vector3,
+    hapticSource?: XRInputSource | null,
+  ) {
+    const ptrLambda = this.computeOrbitLambdaRadFromRay(ray, fallbackDist, directWorldPoint);
+    if (ptrLambda === null) return;
+
+    const desiredLambdaRad = ptrLambda + this.earthOrbitAngleOffsetRad;
+    const desiredLambdaDeg = ((desiredLambdaRad * 180) / Math.PI + 360) % 360;
+    this.sim.dayOfYear = this.solveDayOfYearForLambda(desiredLambdaDeg);
+
+    // Subtle haptic tick whenever user sweeps Earth past a Solstice or Equinox!
+    const quadrant = Math.floor(desiredLambdaDeg / 90) % 4;
+    if (this.earthOrbitLastQuadrant !== -1 && quadrant !== this.earthOrbitLastQuadrant && hapticSource) {
+      this.triggerHaptic(hapticSource, 0.28, 18);
+    }
+    this.earthOrbitLastQuadrant = quadrant;
+    this.emitState(false);
+  }
+
+  private startXREarthOrbitDrag(slot: XRControllerSlot, worldHitPoint: THREE.Vector3, directHand: boolean) {
+    this.earthOrbitDragSlot = slot;
+    this.earthOrbitDirectHand = directHand;
+    this.setRayFromController(slot.controller);
+    this.earthOrbitGrabDist = THREE.MathUtils.clamp(
+      this.raycaster.ray.origin.distanceTo(worldHitPoint),
+      0.3,
+      8.0,
+    );
+
+    const orb = computeOrbitalState(this.sim.dayOfYear, this.sim.utcHours, this.sim.obliquityDeg);
+    const currLambdaRad = orb.solarLongitudeDeg * DEG2RAD;
+    const directPt = directHand ? slot.controller.getWorldPosition(this.tempVecB) : undefined;
+    const ptrLambda = this.computeOrbitLambdaRadFromRay(this.raycaster.ray, this.earthOrbitGrabDist, directPt);
+    if (ptrLambda !== null) {
+      let diff = currLambdaRad - ptrLambda;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.earthOrbitAngleOffsetRad = diff;
+    } else {
+      this.earthOrbitAngleOffsetRad = 0;
+    }
+
+    this.earthOrbitLastQuadrant = Math.floor(orb.solarLongitudeDeg / 90) % 4;
+    // Pause orbital year-motion so Earth stays right where the user pulls & releases it
+    if (this.sim.motionMode !== 'day') {
+      this.sim.playing = false;
+    }
+    this.setEarthOrbitHaloState(true, true);
+    this.triggerHaptic(slot.inputSource, 0.34, 24);
+    this.emitState(true);
+  }
+
+  private endXREarthOrbitDrag() {
+    if (!this.earthOrbitDragSlot) return;
+    this.earthOrbitDragSlot = null;
+    this.earthOrbitDirectHand = false;
+    this.earthOrbitLastQuadrant = -1;
+    this.setEarthOrbitHaloState(false, false);
+    this.emitState(true);
+  }
+
+  private updateXREarthOrbitDrag() {
+    if (!this.earthOrbitDragSlot) return;
+    if (this.vrMode !== 'orrery') {
+      this.endXREarthOrbitDrag();
+      return;
+    }
+    const slot = this.earthOrbitDragSlot;
+    slot.controller.updateMatrixWorld(true);
+    this.setRayFromController(slot.controller);
+    const directPt = this.earthOrbitDirectHand ? slot.controller.getWorldPosition(this.tempVecB) : undefined;
+    this.applyEarthOrbitDragFromRay(this.raycaster.ray, this.earthOrbitGrabDist, directPt, slot.inputSource);
+  }
+
+  private testXREarthOrbitHit(slot: XRControllerSlot): { point: THREE.Vector3; directHand: boolean } | null {
+    if (this.vrMode !== 'orrery') return null;
+    slot.controller.updateMatrixWorld(true);
+    const handPos = slot.controller.getWorldPosition(this.tempVecA);
+    const earthPos = this.earthBodyGroup.getWorldPosition(this.tempVecB);
+    const directReachR = Math.max(0.42, 0.36 * this.orreryUserScale);
+    if (handPos.distanceTo(earthPos) < directReachR) {
+      return { point: handPos.clone(), directHand: true };
+    }
+    this.setRayFromController(slot.controller);
+    const hits = this.raycaster.intersectObject(this.earthOrbitHitMesh, false);
+    if (hits.length > 0) {
+      return { point: hits[0].point.clone(), directHand: false };
+    }
+    return null;
+  }
+
   private handleControllerSqueezeStart(slot: XRControllerSlot) {
     slot.pendingEarthPick = false;
     slot.pendingDockTap = false;
@@ -1182,6 +1385,13 @@ export class VRObservatoryController {
       }
     }
 
+    // Squeezing Grip directly on Earth in Orbit Orrery grabs & pulls Earth along its orbital track!
+    const earthOrbitHit = this.testXREarthOrbitHit(slot);
+    if (earthOrbitHit) {
+      this.startXREarthOrbitDrag(slot, earthOrbitHit.point, earthOrbitHit.directHand);
+      return;
+    }
+
     slot.grabbingByGrip = true;
     this.snapshotAllGrabbers();
     this.triggerHaptic(slot.inputSource, 0.28, 22);
@@ -1190,6 +1400,9 @@ export class VRObservatoryController {
   private handleControllerSqueezeEnd(slot: XRControllerSlot) {
     if (this.consoleGrabSlot === slot) {
       this.endConsoleGrab();
+    }
+    if (this.earthOrbitDragSlot === slot) {
+      this.endXREarthOrbitDrag();
     }
     slot.grabbingByGrip = false;
     this.snapshotAllGrabbers();
@@ -1240,8 +1453,16 @@ export class VRObservatoryController {
       }
     }
 
-    // 2) Pointing at Earth: quick click pins location; hold & drag transitions seamlessly into 1-hand grab!
-    if (this.vrMode !== 'sky-dome') {
+    // 2) Pointing at Earth:
+    // - In Orbit Orrery: Trigger grabs & pulls Earth smoothly along its orbital path around the Sun!
+    // - In Giant Earth: quick click pins a new observer city; hold & drag rotates/moves Giant Earth.
+    if (this.vrMode === 'orrery') {
+      const earthOrbitHit = this.testXREarthOrbitHit(slot);
+      if (earthOrbitHit) {
+        this.startXREarthOrbitDrag(slot, earthOrbitHit.point, earthOrbitHit.directHand);
+        return;
+      }
+    } else if (this.vrMode === 'giant-earth') {
       const earthHits = this.raycaster.intersectObject(this.earthMesh, false);
       if (earthHits.length > 0) {
         slot.pendingEarthPick = true;
@@ -1262,6 +1483,9 @@ export class VRObservatoryController {
   private handleControllerSelectEnd(slot: XRControllerSlot) {
     if (this.consoleGrabSlot === slot) {
       this.endConsoleGrab();
+    }
+    if (this.earthOrbitDragSlot === slot) {
+      this.endXREarthOrbitDrag();
     }
 
     if (slot.pendingDockTap) {
@@ -1317,7 +1541,7 @@ export class VRObservatoryController {
 
     // Update tactile laser color feedback per controller
     for (const slot of this.controllerSlots) {
-      if (this.consoleGrabSlot === slot) {
+      if (this.consoleGrabSlot === slot || this.earthOrbitDragSlot === slot) {
         slot.laserMat.color.setHex(0xf5a623);
         slot.laserMat.opacity = 0.95;
       } else if (this.isSlotGrabbing(slot)) {
@@ -1429,10 +1653,14 @@ export class VRObservatoryController {
     const session = this.renderer.xr.getSession();
     if (!session) return;
 
-    // 1) Process 6DoF Console Repositioning + 1-hand / 2-hand world grab
+    // 1) Process 6DoF Console Repositioning + Orbital Earth Drag + 1-hand / 2-hand world grab
     this.updateXRConsoleGrab(dt);
+    this.updateXREarthOrbitDrag();
     this.updateXRGrabbing();
-    const anyGrabbing = this.consoleGrabSlot !== null || this.controllerSlots.some((s) => this.isSlotGrabbing(s));
+    const anyGrabbing =
+      this.consoleGrabSlot !== null ||
+      this.earthOrbitDragSlot !== null ||
+      this.controllerSlots.some((s) => this.isSlotGrabbing(s));
 
     // 2) Laser hover feedback on spatial console, grab handle, minimize pill, dock pill & Earth
     const activeSlot =
@@ -1483,7 +1711,18 @@ export class VRObservatoryController {
       }
 
       if (!hitHandled) {
-        if (this.vrMode !== 'sky-dome') {
+        if (this.vrMode === 'orrery') {
+          const eHits = this.raycaster.intersectObject(this.earthOrbitHitMesh, false);
+          const overEarth = eHits.length > 0;
+          this.setEarthOrbitHaloState(overEarth, false);
+          if (overEarth) {
+            this.hitDot.position.copy(eHits[0].point);
+            this.hitDot.visible = true;
+          } else {
+            this.hitDot.visible = false;
+          }
+        } else if (this.vrMode === 'giant-earth') {
+          this.setEarthOrbitHaloState(false, false);
           const eHits = this.raycaster.intersectObject(this.earthMesh, false);
           if (eHits.length > 0) {
             this.hitDot.position.copy(eHits[0].point);
@@ -1492,8 +1731,11 @@ export class VRObservatoryController {
             this.hitDot.visible = false;
           }
         } else {
+          this.setEarthOrbitHaloState(false, false);
           this.hitDot.visible = false;
         }
+      } else {
+        this.setEarthOrbitHaloState(false, false);
       }
     } else {
       this.hitDot.visible = false;
@@ -1501,6 +1743,9 @@ export class VRObservatoryController {
         this.consoleUI.setMinimizeHover(false);
         this.consoleUI.setHandleState(false, false);
         this.consoleUI.setDockHover(false);
+      }
+      if (this.earthOrbitDragSlot === null) {
+        this.setEarthOrbitHaloState(false, false);
       }
     }
 
@@ -1610,6 +1855,12 @@ export class VRObservatoryController {
       return;
     }
 
+    // Active Desktop Orbital Earth Drag (in Orbit Orrery mode)
+    if (this.desktopDraggingEarthOrbit) {
+      this.applyEarthOrbitDragFromRay(this.raycaster.ray, this.earthOrbitGrabDist);
+      return;
+    }
+
     // Active Desktop 3D Window Repositioning
     if (this.desktopDraggingWindow) {
       const hitPt = new THREE.Vector3();
@@ -1635,6 +1886,7 @@ export class VRObservatoryController {
         const hit = dockHits.length > 0;
         this.consoleUI.setDockHover(hit);
         if (hit) {
+          this.setEarthOrbitHaloState(false, false);
           this.renderer.domElement.style.cursor = 'pointer';
           return;
         }
@@ -1646,11 +1898,13 @@ export class VRObservatoryController {
 
         if (minHits.length > 0) {
           this.consoleUI.handleHover(null);
+          this.setEarthOrbitHaloState(false, false);
           this.renderer.domElement.style.cursor = 'pointer';
           return;
         }
         if (handleHits.length > 0) {
           this.consoleUI.handleHover(null);
+          this.setEarthOrbitHaloState(false, false);
           this.renderer.domElement.style.cursor = 'grab';
           return;
         }
@@ -1658,6 +1912,7 @@ export class VRObservatoryController {
         const uiHits = this.raycaster.intersectObject(this.consoleUI.hitMesh, false);
         if (uiHits.length > 0 && uiHits[0].uv) {
           const overCtrl = this.consoleUI.handleHover(uiHits[0].uv);
+          this.setEarthOrbitHaloState(false, false);
           this.renderer.domElement.style.cursor = overCtrl ? 'pointer' : 'grab';
           return;
         }
@@ -1665,10 +1920,17 @@ export class VRObservatoryController {
     }
 
     this.consoleUI.handleHover(null);
-    if (this.vrMode !== 'sky-dome') {
+    if (this.vrMode === 'orrery') {
+      const eHits = this.raycaster.intersectObject(this.earthOrbitHitMesh, false);
+      const overEarth = eHits.length > 0;
+      this.setEarthOrbitHaloState(overEarth, false);
+      this.renderer.domElement.style.cursor = overEarth ? 'grab' : 'default';
+    } else if (this.vrMode === 'giant-earth') {
+      this.setEarthOrbitHaloState(false, false);
       const eHits = this.raycaster.intersectObject(this.earthMesh, false);
       this.renderer.domElement.style.cursor = eHits.length > 0 ? 'crosshair' : 'grab';
     } else {
+      this.setEarthOrbitHaloState(false, false);
       this.renderer.domElement.style.cursor = 'grab';
     }
   };
@@ -1715,9 +1977,49 @@ export class VRObservatoryController {
         }
       }
     }
+
+    // In Orbit Orrery mode, pressing on Earth grabs & pulls Earth smoothly along its orbit!
+    if (this.vrMode === 'orrery') {
+      const eHits = this.raycaster.intersectObject(this.earthOrbitHitMesh, false);
+      if (eHits.length > 0) {
+        e.stopImmediatePropagation();
+        this.desktopDraggingEarthOrbit = true;
+        if (this.desktopControls) this.desktopControls.enabled = false;
+        this.earthOrbitGrabDist = THREE.MathUtils.clamp(
+          this.raycaster.ray.origin.distanceTo(eHits[0].point),
+          0.3,
+          12.0,
+        );
+        const orb = computeOrbitalState(this.sim.dayOfYear, this.sim.utcHours, this.sim.obliquityDeg);
+        const currLambdaRad = orb.solarLongitudeDeg * DEG2RAD;
+        const ptrLambda = this.computeOrbitLambdaRadFromRay(this.raycaster.ray, this.earthOrbitGrabDist);
+        if (ptrLambda !== null) {
+          let diff = currLambdaRad - ptrLambda;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          this.earthOrbitAngleOffsetRad = diff;
+        } else {
+          this.earthOrbitAngleOffsetRad = 0;
+        }
+        if (this.sim.motionMode !== 'day') {
+          this.sim.playing = false;
+        }
+        this.setEarthOrbitHaloState(true, true);
+        this.renderer.domElement.style.cursor = 'grabbing';
+        return;
+      }
+    }
   };
 
   private onDesktopPointerUp = (e: PointerEvent) => {
+    if (this.desktopDraggingEarthOrbit) {
+      this.desktopDraggingEarthOrbit = false;
+      this.setEarthOrbitHaloState(false, false);
+      if (this.desktopControls) this.desktopControls.enabled = true;
+      this.renderer.domElement.style.cursor = 'default';
+      this.emitState(true);
+      return;
+    }
     if (this.desktopPendingDockTap) {
       this.desktopPendingDockTap = false;
       this.consoleUI.setMinimized(false);
@@ -1740,7 +2042,7 @@ export class VRObservatoryController {
     const dist = Math.hypot(e.clientX - this.pointerDownXY.x, e.clientY - this.pointerDownXY.y);
     if (dist > 6) return;
 
-    if (this.vrMode !== 'sky-dome') {
+    if (this.vrMode === 'giant-earth') {
       this.setRayFromMouse(e);
       const eHits = this.raycaster.intersectObject(this.earthMesh, false);
       if (eHits.length > 0) {

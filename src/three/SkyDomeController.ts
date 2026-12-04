@@ -211,15 +211,15 @@ export function createPhotorealisticSkyMaterial(transparent = true): THREE.Shade
           float galRift = fbm(cDir.xy * 4.8 + cDir.zz * 3.4);
           float darkDust = smoothstep(0.34, 0.70, fbm(cDir.xz * 7.8 + 4.1));
           vec3 milkyWay =
-            (vec3(0.32, 0.39, 0.56) * galBand + vec3(0.54, 0.46, 0.38) * galCore * 0.55) *
-            galRift * (1.0 - darkDust * 0.74) * 0.44;
+            (vec3(0.24, 0.30, 0.44) * galBand + vec3(0.42, 0.36, 0.30) * galCore * 0.52) *
+            galRift * (1.0 - darkDust * 0.76) * 0.36;
 
           vec3 stars =
-            starLayer(cDir, 62.0, 0.958, uTime) * 1.45 +
-            starLayer(normalize(cDir + vec3(0.19, -0.31, 0.27)), 118.0, 0.964, uTime * 1.15) * 0.95 +
-            starLayer(normalize(cDir + vec3(-0.41, 0.23, 0.13)), 205.0, 0.972, uTime * 0.85) * 0.58;
+            starLayer(cDir, 62.0, 0.964, uTime) * 1.05 +
+            starLayer(normalize(cDir + vec3(0.19, -0.31, 0.27)), 118.0, 0.970, uTime * 1.15) * 0.65 +
+            starLayer(normalize(cDir + vec3(-0.41, 0.23, 0.13)), 205.0, 0.978, uTime * 0.85) * 0.36;
 
-          sky += (stars * 1.25 + milkyWay) * nightT * horizonExt;
+          sky += (stars * 0.92 + milkyWay) * nightT * horizonExt;
         }
 
         // 3) Perspective-foreshortened volumetric drifting clouds with directional sun lighting
